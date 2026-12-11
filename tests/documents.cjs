@@ -81,8 +81,11 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
 
   await page.locator('nav [data-nav="orders"]').click();
   await page.locator(`[data-os-photos="${order.id}"]`).click();
-  await page.locator('#order-photo-form input[name=gallery]').setInputFiles(path.join(root,'hub','logo-oficial.jpg'));
+  const samplePhoto=fs.readFileSync(path.join(root,'hub','logo-oficial.jpg'));
+  await page.locator('#order-photo-form input[name=gallery]').setInputFiles(
+   ['foto-1.jpg','foto-2.jpg'].map(name=>({name,mimeType:'image/jpeg',buffer:samplePhoto})));
   await page.locator('[data-caption="0"]').fill('Conector esquerdo sem dano aparente');
+  await page.locator('[data-caption="1"]').fill('Vista geral do equipamento');
   await page.getByRole('button',{name:'Ampliar foto 1'}).click();
   await page.locator('.order-photo-lightbox img').waitFor();
   await page.getByRole('button',{name:'Fechar foto'}).click();
@@ -95,15 +98,18 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   const proof=page.frameLocator('#document-preview-frame');
   await proof.getByText('Registro fotográfico da OS',{exact:true}).waitFor();
   await proof.getByText('Foto 1 — Conector esquerdo sem dano aparente',{exact:true}).waitFor();
+  await proof.getByText(/Foto 2.*Vista geral do equipamento/).waitFor();
+  assert.equal(await proof.locator('.doc-page').count(),1);
+  assert.equal(await proof.locator('.doc-photo-row .doc-photo').count(),2);
   assert.equal(await proof.locator('img[alt="Assinatura manuscrita"]').count(),0);
   await page.locator('#document-print').click();
   const [photoDownload]=await Promise.all([page.waitForEvent('download'),page.locator('#document-download').click()]);
   const photoPDF=path.join(out,'08-os-com-fotos.pdf');
   await photoDownload.saveAs(photoPDF);
   const photoInfo=cp.execFileSync('pdfinfo',[photoPDF],{encoding:'utf8',windowsHide:true});
-  assert.match(photoInfo,/Pages:\s+2/);
+  assert.match(photoInfo,/Pages:\s+1\b/);
   await page.locator('#document-close').click();
-  console.log('Foto com legenda permanece na OS após reabrir e entra no PDF em duas páginas: OK.');
+  console.log('Duas fotos com legenda reabertas e exportadas na mesma folha A4 da OS: OK.');
   // A OS com fotos nasce em uma única gravação. Uma resposta perdida permite repetir a mesma operação.
   await page.setViewportSize({width:390,height:844});
   await page.locator('nav [data-nav="orders"]').click();
@@ -136,6 +142,26 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.locator('#document-close').click();
   await page.setViewportSize({width:1440,height:1050});
   console.log('OS criada com foto e repetida após falha de conexão, sem duplicar: OK.');
+  const many=id=>page.evaluate(async id=>{
+   const bundle=await api('orders/'+id+'/photos');
+   const photos=Array.from({length:8},(_,i)=>({
+    image:bundle.photos[0].image,caption:'Detalhe do equipamento '+(i+1)
+   }));
+   await api('orders/'+id+'/photos',{method:'PUT',body:{photos},headers:{
+    'Idempotency-Key':crypto.randomUUID(),'If-Match':String(bundle.order.version)}});
+   await showOS(id);
+  },id);
+  await many(newOrders[0].id);
+  const multiple=page.frameLocator('#document-preview-frame');
+  await multiple.locator('.doc-continuation').first().waitFor();
+  assert.equal(await multiple.locator('.doc-title').count(),1);
+  assert.equal(await multiple.locator('.doc-meta').count(),1);
+  assert.equal(await multiple.locator('.doc-signatures').count(),1);
+  assert.equal(await multiple.locator('.doc-photo').count(),8);
+  assert.match(await multiple.locator('.doc-continuation-header h2').first().innerText(),/Continuação.*OS-/);
+  const manyPDF=await pdf('09-os-oito-fotos',null);
+  assert.ok(manyPDF.count<5);
+  assert.match(manyPDF.text,/Foto 8.*Detalhe do equipamento 8/);
   // Retirada: cadastrar cliente sem perder o documento em edição.
   await page.locator('nav [data-nav="withdrawals"]').click();await page.locator('[data-new="withdrawals"]').click();await page.locator('#business-new-client').click();await page.locator('#field-name').fill('Cliente criado na retirada');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#business-form').waitFor();assert.notEqual(await page.locator('#business-client_id').inputValue(),'');await page.locator('[data-row="0"][data-field="name"]').fill('Autoclave');await page.locator('[data-row="0"][data-field="brand"]').fill('Stermax');await page.locator('[data-row="0"][data-field="serial"]').fill('RET-001');await page.locator('[data-row="0"][data-field="issue"]').fill('Avaliação do sistema de aquecimento.');await page.locator('[data-row="0"][data-field="accessories"]').fill('Cabo de alimentação e duas bandejas');await page.getByRole('button',{name:'Salvar e gerar PDF',exact:true}).click();await pdf('02-retirada');
   // Pedido, preventiva e inventário de vendas, com dados reais de formulário.

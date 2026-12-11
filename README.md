@@ -12,7 +12,7 @@ A pagina inicial do Pages carrega diretamente o novo HUB, com seus arquivos na r
 
 O código atual fica em `hub/` e `server/`. Veja [IMPLEMENTACAO.md](IMPLEMENTACAO.md) para os detalhes técnicos. Não coloque senhas, chaves ou os arquivos de acesso inicial neste repositório.
 
-A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.3.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.
+A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.3.1.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.
 
 A versão 3.1 gera o PDF A4 no navegador e oferece opções para baixar, abrir e compartilhar. A OS e os outros cinco documentos operacionais aceitam assinatura manuscrita em cada campo de assinatura, com nome e data registrados no Debian. Alterações no conteúdo exigem novas assinaturas.
 
@@ -21,3 +21,5 @@ Toque na caixa da assinatura para bloquear a rolagem durante o desenho. Toque em
 Na versão 3.2, a aba **Fotos** de cada ordem de serviço recebe até oito imagens da câmera ou da galeria. Cada foto pode ter uma legenda. O registro fotográfico acompanha o PDF, e alterações nele exigem nova assinatura.
 
 Na versão 3.3, adicione fotos enquanto preenche uma nova OS e salve tudo de uma vez. Administradores podem excluir um item definitivamente ou esvaziar a lixeira após confirmação. Backups já existentes podem conter cópias dos itens apagados.
+
+A versão 3.3.1 coloca as fotos lado a lado na própria OS. Se faltar espaço, a página extra identifica a continuação pelo mesmo número e preserva todas as fotos e legendas.
