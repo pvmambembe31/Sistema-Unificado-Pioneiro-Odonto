@@ -29,6 +29,13 @@ class HubTest(unittest.TestCase):
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_additive_migration_preserves_existing_records_and_access(self):
+  client=self.client()
+  with app.db() as c:
+   c.execute('ALTER TABLE records DROP COLUMN deleted_at');c.execute('ALTER TABLE documents DROP COLUMN deleted_at')
+  app.init();app.init()
+  self.assertEqual(self.request('GET',f"clients/{client['id']}",token=self.admin)[1]['document'],'123')
+  self.assertEqual(self.request('POST','login',{'username':'admin','password':'senha-teste-12345'})[0],200)
  def test_auth_and_financial_permissions(self):
   self.assertEqual(self.request('GET','clients')[0],401)
   self.assertEqual(self.request('GET','finance',token=self.tech)[0],403)
@@ -114,5 +121,51 @@ class HubTest(unittest.TestCase):
   path=f"reports?start=2026-12-01&end=2026-12-31&kind=full&client_id={c['id']}&technician=Paulo&status=Conclu%C3%ADda"
   status,report=self.request('GET',path,token=self.admin);self.assertEqual(status,200);self.assertEqual(report['total'],1);self.assertEqual(report['by_day'][0]['completed'],1);self.assertEqual(len(report['equipment']),1);self.assertEqual(report['stock'][0]['quantity'],0)
   status,report=self.request('GET',path,token=self.tech);self.assertEqual(status,200);self.assertNotIn('finance',report);self.assertNotIn('equipment',report);self.assertNotIn('stock',report)
+ def test_delete_restore_client_cascade_preserves_relationships(self):
+  client=self.client();equipment=self.create('equipment',{'client_id':client['id'],'unit':'Rio','room':'Sala 1','name':'Cadeira','brand':'Dabi','serial':'CASCADE'})
+  order=self.create('orders',{'client_id':client['id'],'equipment_id':equipment['id'],'date':'2026-12-11','issue':'Revisão','status':'Aberta'})
+  stock=self.create('stock',{'name':'Material','sku':'CASCADE-MAT','minimum':0});self.create('movements',{'stock_id':stock['id'],'quantity':1,'reason':'Entrada'});movement=self.create('movements',{'stock_id':stock['id'],'quantity':-1,'reason':'Uso','order_id':order['id']})
+  preview=self.request('GET',f"clients/{client['id']}/deletion-preview",token=self.admin)[1]
+  self.assertEqual(preview['counts'],{'clients':1,'equipment':1,'orders':1,'movements':1})
+  path=f"clients/{client['id']}";headers={'HTTP_IF_MATCH':str(client['version']),'HTTP_IDEMPOTENCY_KEY':'delete-client-cascade'}
+  self.assertEqual(self.request('DELETE',path,{'cascade':False},self.admin,headers)[0],409)
+  status,result=self.request('DELETE',path,{'cascade':True},self.admin,headers);self.assertEqual(status,200,result)
+  self.assertEqual(self.request('DELETE',path,{'cascade':True},self.admin,headers)[1],result)
+  for kind in ('clients','equipment','orders'):self.assertEqual(self.request('GET',kind,token=self.admin)[1],[])
+  self.assertEqual(self.request('GET','stock',token=self.admin)[1][0]['quantity'],1)
+  self.assertEqual(self.request('POST',f"trash/{result['trash_id']}/restore",token=self.admin)[0],200)
+  self.assertEqual(self.request('GET','stock',token=self.admin)[1][0]['quantity'],0)
+  self.assertEqual(self.request('GET',f"orders/{order['id']}",token=self.admin)[1]['equipment_id'],equipment['id'])
+ def test_delete_permissions_stale_revision_and_restore_conflict(self):
+  client=self.client();path=f"clients/{client['id']}"
+  self.assertEqual(self.request('DELETE',path,{},self.tech,{'HTTP_IF_MATCH':'1'})[0],403)
+  self.assertEqual(self.request('DELETE',path,{},self.admin,{'HTTP_IF_MATCH':'99'})[0],409)
+  status,result=self.request('DELETE',path,{},self.admin,{'HTTP_IF_MATCH':'1'});self.assertEqual(status,200)
+  self.create('clients',{'name':'Mesmo documento','document':'123'})
+  self.assertEqual(self.request('POST',f"trash/{result['trash_id']}/restore",token=self.admin)[0],409)
+  self.assertEqual(self.request('GET','trash',token=self.tech)[0],403)
+ def test_trash_fiscal_document_keeps_file_and_hides_download(self):
+  client=self.client();headers={'CONTENT_TYPE':'application/pdf','HTTP_X_CLIENT_ID':str(client['id']),'HTTP_X_CATEGORY':'fiscal','HTTP_X_FILE_NAME':'nota.pdf'}
+  doc=self.request('POST','documents/upload',b'%PDF-1.4\ntest',self.admin,headers)[1]
+  self.assertEqual(self.request('DELETE',f"documents/{doc['id']}",{},self.tech)[0],403)
+  status,result=self.request('DELETE',f"documents/{doc['id']}",{},self.admin);self.assertEqual(status,200)
+  self.assertEqual(self.request('GET',f"documents/{doc['id']}",token=self.admin)[0],404)
+  self.assertTrue(list((app.DATA/'uploads').iterdir()))
+  self.assertEqual(self.request('POST',f"trash/{result['trash_id']}/restore",token=self.admin)[0],200)
+  self.assertEqual(self.request('GET',f"documents/{doc['id']}",token=self.admin)[0],200)
+ def test_business_documents_validate_client_and_financial_access(self):
+  client=self.client();base={'client_id':client['id'],'date':'2026-12-11','technician':'Paulo Victor','items':[{'name':'Autoclave','brand':'Stermax','serial':'S123','quantity':1,'accessories':'Cabo e bandejas'}]}
+  for kind in ('withdrawals','preventive','purchase_orders'):self.create(kind,base)
+  self.assertEqual(self.request('POST','withdrawals',{**base,'client_id':999999},self.admin)[0],422)
+  self.assertEqual(self.request('POST','withdrawals',{**base,'items':[]},self.admin)[0],422)
+  self.create('sales_inventory',{'date':'2026-12-11','responsible':'Flávio','items':[{'name':'Compressor','quantity':2,'cost_cents':100000,'resale_cents':140000}]})
+  self.assertEqual(self.request('GET','sales_inventory',token=self.tech)[0],403)
+ def test_stock_deletion_cannot_create_negative_balance(self):
+  stock=self.create('stock',{'name':'Peça','sku':'TRASH-STOCK','minimum':1});incoming=self.create('movements',{'stock_id':stock['id'],'quantity':4,'reason':'Entrada'});self.create('movements',{'stock_id':stock['id'],'quantity':-3,'reason':'Uso'})
+  self.assertEqual(self.request('DELETE',f"movements/{incoming['id']}",{},self.admin,{'HTTP_IF_MATCH':'1'})[0],409)
+  self.assertEqual(self.request('GET','stock',token=self.admin)[1][0]['quantity'],1)
+  status,result=self.request('DELETE',f"stock/{stock['id']}",{'cascade':True},self.admin,{'HTTP_IF_MATCH':'1'});self.assertEqual(status,200,result)
+  self.assertEqual(self.request('POST',f"trash/{result['trash_id']}/restore",token=self.admin)[0],200)
+  self.assertEqual(self.request('GET','stock',token=self.admin)[1][0]['quantity'],1)
 
 if __name__=='__main__': unittest.main()

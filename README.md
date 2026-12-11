@@ -11,3 +11,5 @@ O GitHub guarda o código e pode servir a interface. O login, o banco de dados e
 A pagina inicial do Pages carrega diretamente o novo HUB, com seus arquivos na raiz. O formulario antigo foi preservado em [legacy-index.html](legacy-index.html), com seus arquivos originais em `css/`, `js/` e `assets/`.
 
 O código atual fica em `hub/` e `server/`. Veja [IMPLEMENTACAO.md](IMPLEMENTACAO.md) para os detalhes técnicos. Não coloque senhas, chaves ou os arquivos de acesso inicial neste repositório.
+
+A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.

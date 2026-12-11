@@ -21,15 +21,18 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get('HUB_DATA', ROOT / 'data')).resolve()
 ORIGINS = {x.strip() for x in os.environ.get('HUB_ORIGINS', '').split(',') if x.strip()}
 MODULES = {'clients', 'equipment', 'orders', 'stock', 'movements', 'finance', 'employees', 'reports', 'documents'}
+FORM_KINDS={'purchase_orders','preventive','withdrawals','sales_inventory'}
+MODULES.update(FORM_KINDS)
 FIELDS = {
  'clients': {'name','document','contact','phone','email','address','contract','notes'},
  'equipment': {'client_id','unit','room','name','brand','model','serial','asset_tag','status','notes'},
- 'orders': {'client_id','equipment_id','technician','date','type','issue','condition','services','notes','status'},
+ 'orders': {'client_id','equipment_id','equipment_name','brand','model','serial','unit','room','technician','date','type','issue','condition','services','notes','status'},
  'stock': {'name','sku','unit','minimum'},
  'movements': {'stock_id','quantity','reason','order_id'},
  'finance': {'client_id','description','date','amount_cents','type','status'},
  'employees': {'name','email','phone','job','active'},
 }
+for _kind in FORM_KINDS:FIELDS[_kind]={'client_id','date','responsible','technician','unit','room','department','supplier','equipment_name','return_date','urgency','notes','status','items'}
 
 class APIError(Exception):
  def __init__(self, status, message): self.status, self.message = status, message
@@ -58,7 +61,10 @@ def init():
   CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,client_id INTEGER NOT NULL REFERENCES records(id),name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,category TEXT NOT NULL,hash TEXT NOT NULL,path TEXT NOT NULL,created TEXT NOT NULL,author INTEGER NOT NULL REFERENCES users(id),UNIQUE(client_id,hash));
   CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,user_id INTEGER NOT NULL,action TEXT NOT NULL,kind TEXT NOT NULL,record_id INTEGER);
   CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,count INTEGER NOT NULL,until REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY,kind TEXT NOT NULL,record_id INTEGER NOT NULL,label TEXT NOT NULL,payload TEXT NOT NULL,deleted_at TEXT NOT NULL,actor INTEGER NOT NULL,restored_at TEXT);
   ''')
+  for table in ('records','documents'):
+   if 'deleted_at' not in {r['name'] for r in c.execute('PRAGMA table_info('+table+')')}:c.execute('ALTER TABLE '+table+' ADD COLUMN deleted_at TEXT')
 
 def password_hash(password):
  salt=secrets.token_hex(16)
@@ -80,11 +86,12 @@ def user_public(u):
 def audit(c,u,action,kind,rid): c.execute('INSERT INTO audit(at,user_id,action,kind,record_id) VALUES(?,?,?,?,?)',(now(),u['id'],action,kind,rid))
 def record(r): return {'id':r['id'],'version':r['version'],'created':r['created'],'updated':r['updated'],**json.loads(r['data'])}
 def get_record(c, rid, kind):
- r=c.execute('SELECT * FROM records WHERE id=? AND kind=?',(rid,kind)).fetchone()
+ r=c.execute('SELECT * FROM records WHERE id=? AND kind=? AND deleted_at IS NULL',(rid,kind)).fetchone()
  if not r: raise APIError(422,'Registro relacionado não encontrado: '+kind)
  return record(r)
 
 def validate(c,kind,body):
+ if kind in FORM_KINDS:return validate_form(c,kind,body)
  if set(body)-FIELDS[kind]: raise APIError(422,'Campos não reconhecidos.')
  d={k:(v.strip() if isinstance(v,str) else v) for k,v in body.items()}
  if any(isinstance(v,(dict,list,bool)) or v is None or len(str(v))>10000 for v in d.values()): raise APIError(422,'Valor inválido.')
@@ -112,6 +119,106 @@ def validate(c,kind,body):
   if abs(d[key])>1000000000 or (kind=='stock' and d[key]<0) or (kind=='movements' and d[key]==0): raise APIError(422,'Quantidade inválida.')
  return d
 
+def validate_form(c,kind,body):
+ if set(body)-FIELDS[kind]:raise APIError(422,'Campos não reconhecidos no documento.')
+ d={k:(v.strip() if isinstance(v,str) else v) for k,v in body.items() if k!='items'}
+ if any(not isinstance(v,(str,int,float)) or isinstance(v,bool) or len(str(v))>10000 for v in d.values()):raise APIError(422,'Dados do documento inválidos.')
+ try:dt.date.fromisoformat(d.get('date',''))
+ except (ValueError,TypeError):raise APIError(422,'Informe a data do documento.')
+ if d.get('return_date'):
+  try:dt.date.fromisoformat(d['return_date'])
+  except (ValueError,TypeError):raise APIError(422,'Previsão de retorno inválida.')
+  if d['return_date']<d['date']:raise APIError(422,'O retorno não pode ser anterior à retirada.')
+ if kind!='sales_inventory' or d.get('client_id'):
+  try:d['client_id']=int(d.get('client_id',''))
+  except (TypeError,ValueError):raise APIError(422,'Selecione ou cadastre o cliente.')
+  get_record(c,d['client_id'],'clients')
+ raw_items=body.get('items')
+ if not isinstance(raw_items,list) or not 1<=len(raw_items)<=100:raise APIError(422,'Inclua de 1 a 100 itens no documento.')
+ allowed={'name','brand','model','serial','quantity','issue','accessories','requests','services','code','cost_cents','market_cents','resale_cents','warranty','status','supplier','photo'}
+ items=[]
+ for raw_item in raw_items:
+  if not isinstance(raw_item,dict) or set(raw_item)-allowed:raise APIError(422,'Item inválido.')
+  item={k:v.strip() if isinstance(v,str) else v for k,v in raw_item.items()}
+  if any(not isinstance(v,(str,int,float)) or isinstance(v,bool) for v in item.values()):raise APIError(422,'Valor de item inválido.')
+  if not str(item.get('name','')).strip():raise APIError(422,'Cada item precisa de nome.')
+  if any(len(str(v))>(40000 if k=='photo' else 2500) for k,v in item.items()):raise APIError(422,'Um item excede o tamanho permitido.')
+  if item.get('photo') and not item['photo'].startswith(('data:image/jpeg;base64,','data:image/png;base64,','data:image/webp;base64,')):raise APIError(422,'A imagem precisa ser JPEG, PNG ou WebP.')
+  for key in ('quantity','cost_cents','market_cents','resale_cents','warranty'):
+   if key in item:
+    try:item[key]=int(item[key])
+    except (TypeError,ValueError):raise APIError(422,'Quantidade, valores e garantia devem ser inteiros válidos.')
+    if item[key]<0 or item[key]>10**12 or (key=='quantity' and item[key]<1):raise APIError(422,'Quantidade ou valor fora do intervalo permitido.')
+  item.setdefault('quantity',1);items.append(item)
+ d['items']=items
+ return d
+
+def deletion_plan(c,u,kind,rid):
+ module='stock' if kind=='movements' else kind;require(u,module,True)
+ if kind=='sales_inventory':require(u,'finance',True)
+ if kind=='documents':
+  root=c.execute('SELECT * FROM documents WHERE id=? AND deleted_at IS NULL',(rid,)).fetchone()
+  if not root:raise APIError(404,'Documento não encontrado.')
+  if root['category']=='fiscal':require(u,'finance',True)
+  return [('documents',dict(root))]
+ root=c.execute('SELECT * FROM records WHERE id=? AND kind=? AND deleted_at IS NULL',(rid,kind)).fetchone()
+ if not root:raise APIError(404,'Registro não encontrado.')
+ plan=[('records',dict(root))]
+ selected={rid}
+ rows=[dict(r) for r in c.execute('SELECT * FROM records WHERE deleted_at IS NULL AND id<>?',(rid,))]
+ while True:
+  linked=[row for row in rows if row['id'] not in selected and any(json.loads(row['data']).get(key) in selected for key in ('client_id','equipment_id','stock_id','order_id'))]
+  if not linked:break
+  plan.extend(('records',row) for row in linked);selected.update(row['id'] for row in linked)
+ if kind=='clients':plan.extend(('documents',dict(r)) for r in c.execute('SELECT * FROM documents WHERE client_id=? AND deleted_at IS NULL',(rid,)))
+ if len(plan)>1 and u['role']!='admin':raise APIError(409,'Este cadastro tem registros vinculados. Um administrador pode enviá-los juntos à lixeira.')
+ if kind=='employees' and c.execute('SELECT 1 FROM users WHERE employee_id=? AND active=1',(rid,)).fetchone() and u['role']!='admin':raise APIError(409,'Este funcionário tem acesso ativo. Um administrador deve desativá-lo.')
+ if kind=='employees' and u['employee_id']==rid:raise APIError(409,'Não é possível excluir o funcionário vinculado ao seu próprio acesso.')
+ return plan
+
+def trash_counts(plan):
+ counts={}
+ for table,row in plan:
+  kind='documents' if table=='documents' else row['kind'];counts[kind]=counts.get(kind,0)+1
+ return counts
+
+def check_balances(c):
+ for stock in c.execute("SELECT id FROM records WHERE kind='stock' AND deleted_at IS NULL"):
+  balance=sum(json.loads(r['data'])['quantity'] for r in c.execute("SELECT data FROM records WHERE kind='movements' AND deleted_at IS NULL") if json.loads(r['data'])['stock_id']==stock['id'])
+  if balance<0:raise APIError(409,'A operação deixaria um saldo de estoque negativo. Registre a compensação antes de continuar.')
+
+def send_to_trash(c,u,kind,rid,version,cascade):
+ plan=deletion_plan(c,u,kind,rid)
+ if kind!='documents' and str(plan[0][1]['version'])!=version:raise APIError(409,'O cadastro mudou. Atualize os dados antes de excluir.')
+ if len(plan)>1 and not cascade:raise APIError(409,'Confirme também a exclusão dos registros vinculados.')
+ batch=secrets.token_hex(16);stamp=now();root=plan[0][1]
+ label=root['name'] if kind=='documents' else str(json.loads(root['data']).get('name') or json.loads(root['data']).get('description') or f'{kind} #{rid}')
+ for table,row in plan:
+  if table=='records':c.execute('UPDATE records SET deleted_at=?,dedupe=NULL,version=version+1 WHERE id=?',(stamp,row['id']))
+  else:c.execute('UPDATE documents SET deleted_at=? WHERE id=?',(stamp,row['id']))
+ if kind=='employees':
+  c.execute('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE employee_id=?)',(rid,));c.execute('UPDATE users SET active=0 WHERE employee_id=?',(rid,))
+ check_balances(c)
+ c.execute('INSERT INTO trash VALUES(?,?,?,?,?,?,?,NULL)',(batch,kind,rid,label,json.dumps(plan),stamp,u['id']))
+ audit(c,u,'trash',kind,rid)
+ return {'ok':True,'trash_id':batch,'counts':trash_counts(plan)}
+
+def restore_trash(c,u,tid):
+ if u['role']!='admin':raise APIError(403,'A restauração é restrita aos administradores.')
+ entry=c.execute('SELECT * FROM trash WHERE id=? AND restored_at IS NULL',(tid,)).fetchone()
+ if not entry:raise APIError(404,'Item da lixeira não encontrado.')
+ plan=json.loads(entry['payload']);restoring={r['id'] for table,r in plan if table=='records'}
+ for table,row in plan:
+  d=json.loads(row['data']) if table=='records' else row
+  for key,kind in [('client_id','clients'),('equipment_id','equipment'),('stock_id','stock'),('order_id','orders')]:
+   ref=d.get(key)
+   if ref and ref not in restoring:get_record(c,ref,kind)
+ for table,row in plan:
+  if table=='records':c.execute('UPDATE records SET deleted_at=NULL,dedupe=?,version=version+1 WHERE id=?',(row['dedupe'],row['id']))
+  else:c.execute('UPDATE documents SET deleted_at=NULL WHERE id=?',(row['id'],))
+ check_balances(c);c.execute('UPDATE trash SET restored_at=? WHERE id=?',(now(),tid));audit(c,u,'restore',entry['kind'],entry['record_id'])
+ return {'ok':True,'restored':trash_counts(plan)}
+
 def dedupe_key(kind,d):
  if kind=='clients' and d.get('document'): return ''.join(x for x in d['document'] if x.isalnum()).lower() or None
  if kind=='equipment': return f"{d['client_id']}:{d['brand'].casefold()}:{d['serial'].casefold()}"
@@ -132,7 +239,7 @@ def mutate(c,u,key,fingerprint,action):
 def app(environ,start_response):
  origin=environ.get('HTTP_ORIGIN','')
  headers=[('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')]
- if origin in ORIGINS: headers += [('Access-Control-Allow-Origin',origin),('Vary','Origin'),('Access-Control-Allow-Headers','Authorization, Content-Type, Idempotency-Key, If-Match, X-File-Name, X-Client-Id, X-Category'),('Access-Control-Allow-Methods','GET, POST, PUT, OPTIONS')]
+ if origin in ORIGINS: headers += [('Access-Control-Allow-Origin',origin),('Vary','Origin'),('Access-Control-Allow-Headers','Authorization, Content-Type, Idempotency-Key, If-Match, X-File-Name, X-Client-Id, X-Category'),('Access-Control-Allow-Methods','GET, POST, PUT, DELETE, OPTIONS')]
  def send(status,payload,mime='application/json; charset=utf-8',extra=None):
   raw=json.dumps(payload,ensure_ascii=False).encode() if mime.startswith('application/json') else payload
   labels={200:'OK',201:'Created',204:'No Content',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',413:'Payload Too Large',422:'Unprocessable Entity',429:'Too Many Requests',500:'Internal Server Error'}
@@ -144,12 +251,12 @@ def app(environ,start_response):
    if method!='GET': raise APIError(404,'Página não encontrada.')
    target=(ROOT/'hub'/('index.html' if path=='/' else path.lstrip('/'))).resolve()
    if not target.is_relative_to(ROOT/'hub') or not target.is_file(): raise APIError(404,'Página não encontrada.')
-   return send(200,target.read_bytes(),mimetypes.guess_type(str(target))[0] or 'application/octet-stream', [('Content-Security-Policy',"default-src 'self'; connect-src 'self' https:; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")])
+   return send(200,target.read_bytes(),mimetypes.guess_type(str(target))[0] or 'application/octet-stream', [('Content-Security-Policy',"default-src 'self'; connect-src 'self' https:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' about:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")])
   try: size=int(environ.get('CONTENT_LENGTH') or 0)
   except ValueError: raise APIError(400,'Tamanho inválido.')
   if size>15*1024*1024: raise APIError(413,'Arquivo excede 15 MB.')
-  raw=environ['wsgi.input'].read(size) if method in ('POST','PUT') else b''
-  if path!='/api/documents/upload' and size>65536: raise APIError(413,'Formulário muito grande.')
+  raw=environ['wsgi.input'].read(size) if method in ('POST','PUT','DELETE') else b''
+  if path!='/api/documents/upload' and size>(512000 if any('/'+kind in path for kind in FORM_KINDS) else 65536): raise APIError(413,'Formulário muito grande.')
   body={}
   if raw and path!='/api/documents/upload':
    try: body=json.loads(raw)
@@ -213,6 +320,21 @@ def app(environ,start_response):
      if not 8<=len(str(body['password']))<=128: raise APIError(422,'Senha deve ter entre 8 e 128 caracteres.')
      c.execute('UPDATE users SET password=? WHERE id=?',(password_hash(body['password']),rid))
     c.execute('DELETE FROM sessions WHERE user_id=?',(rid,));audit(c,u,'update','users',rid);return send(200,{'ok':True})
+   if path=='/api/trash' and method=='GET':
+    if u['role']!='admin':raise APIError(403,'A lixeira é restrita aos administradores.')
+    return send(200,[{**{k:r[k] for k in ('id','kind','record_id','label','deleted_at')},'counts':trash_counts(json.loads(r['payload']))} for r in c.execute('SELECT id,kind,record_id,label,payload,deleted_at FROM trash WHERE restored_at IS NULL ORDER BY deleted_at DESC')])
+   if path.startswith('/api/trash/') and path.endswith('/restore') and method=='POST':
+    tid=path.split('/')[3]
+    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),hashlib.sha256((method+path).encode()).hexdigest(),lambda:restore_trash(c,u,tid))
+    return send(200,result)
+   deletion_parts=path.strip('/').split('/')
+   if len(deletion_parts)==4 and deletion_parts[-1]=='deletion-preview' and method=='GET':
+    kind=deletion_parts[1];rid=int(deletion_parts[2]);plan=deletion_plan(c,u,kind,rid)
+    return send(200,{'counts':trash_counts(plan),'version':plan[0][1].get('version'),'cascade':len(plan)>1,'label':plan[0][1]['name'] if kind=='documents' else str(json.loads(plan[0][1]['data']).get('name') or json.loads(plan[0][1]['data']).get('description') or kind)})
+   if len(deletion_parts)==3 and method=='DELETE' and deletion_parts[1] in set(FIELDS)|{'documents'}:
+    kind=deletion_parts[1];rid=int(deletion_parts[2])
+    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),hashlib.sha256((method+path).encode()+raw+environ.get('HTTP_IF_MATCH','').encode()).hexdigest(),lambda:send_to_trash(c,u,kind,rid,environ.get('HTTP_IF_MATCH',''),body.get('cascade') is True))
+    return send(200,result)
    if path=='/api/audit' and method=='GET':
     if u['role']!='admin': raise APIError(403,'Acesso restrito.')
     return send(200,[dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 200')])
@@ -228,17 +350,17 @@ def app(environ,start_response):
     client_id=query.get('client_id',[''])[0];technician=query.get('technician',[''])[0];status_filter=query.get('status',[''])[0]
     if client_id:client_id=int(client_id);get_record(c,client_id,'clients')
     def selected(d):return (not client_id or d.get('client_id')==client_id)
-    orders=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='orders'") if start<=json.loads(r['data'])['date']<=end and selected(json.loads(r['data'])) and (not technician or json.loads(r['data']).get('technician','')==technician) and (not status_filter or json.loads(r['data']).get('status')==status_filter)] if permitted(u,'orders') else []
+    orders=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='orders' AND deleted_at IS NULL") if start<=json.loads(r['data'])['date']<=end and selected(json.loads(r['data'])) and (not technician or json.loads(r['data']).get('technician','')==technician) and (not status_filter or json.loads(r['data']).get('status')==status_filter)] if permitted(u,'orders') else []
     result={'kind':kind,'start':start,'end':end,'generated_at':now(),'client_id':client_id or None,'technician':technician,'status':status_filter,'orders':orders,'total':len(orders),'completed':sum(o['status']=='Concluída' for o in orders)}
     result['by_day']=[{'date':day,'total':sum(o['date']==day for o in orders),'completed':sum(o['date']==day and o['status']=='Concluída' for o in orders)} for day in sorted({o['date'] for o in orders})]
-    if permitted(u,'clients'):result['clients']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='clients'") if not client_id or r['id']==client_id]
-    if permitted(u,'equipment'):result['equipment']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='equipment'") if selected(json.loads(r['data']))]
+    if permitted(u,'clients'):result['clients']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='clients' AND deleted_at IS NULL") if not client_id or r['id']==client_id]
+    if permitted(u,'equipment'):result['equipment']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='equipment' AND deleted_at IS NULL") if selected(json.loads(r['data']))]
     if permitted(u,'stock'):
-     movements=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='movements'")]
-     result['stock']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='stock'")]
+     movements=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='movements' AND deleted_at IS NULL")]
+     result['stock']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='stock' AND deleted_at IS NULL")]
      for item in result['stock']:item['quantity']=sum(m['quantity'] for m in movements if m['stock_id']==item['id'])
     if permitted(u,'finance'):
-     entries=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='finance'") if start<=json.loads(r['data'])['date']<=end and selected(json.loads(r['data']))]
+     entries=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='finance' AND deleted_at IS NULL") if start<=json.loads(r['data'])['date']<=end and selected(json.loads(r['data']))]
      result['finance']=entries
      result['received_cents']=sum(e['amount_cents'] for e in entries if e['type']=='Receita' and e['status']=='Pago')
      result['paid_cents']=sum(e['amount_cents'] for e in entries if e['type']=='Despesa' and e['status']=='Pago')
@@ -256,31 +378,32 @@ def app(environ,start_response):
     digest=hashlib.sha256(raw).hexdigest(); filename=digest+{'application/pdf':'.pdf','image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'}[mime]
     fingerprint=hashlib.sha256(raw+str(client).encode()+category.encode()).hexdigest()
     def upload():
-     duplicate=c.execute('SELECT id FROM documents WHERE client_id=? AND hash=?',(client,digest)).fetchone()
-     if duplicate: raise APIError(409,'Este arquivo já está salvo para este cliente.')
+     duplicate=c.execute('SELECT id,deleted_at FROM documents WHERE client_id=? AND hash=?',(client,digest)).fetchone()
+     if duplicate: raise APIError(409,'Este arquivo está na lixeira. Um administrador pode restaurá-lo.' if duplicate['deleted_at'] else 'Este arquivo já está salvo para este cliente.')
      (DATA/'uploads'/filename).write_bytes(raw)
      rid=c.execute('INSERT INTO documents(client_id,name,mime,size,category,hash,path,created,author) VALUES(?,?,?,?,?,?,?,?,?)',(client,name,mime,len(raw),category,digest,filename,now(),u['id'])).lastrowid
      audit(c,u,'upload','documents',rid);return {'id':rid}
     result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),fingerprint,upload);return send(201,result)
    if path=='/api/documents' and method=='GET':
     require(u,'documents'); query=parse_qs(environ.get('QUERY_STRING','')); client=int(query.get('client_id',['0'])[0])
-    return send(200,[dict(r) for r in c.execute('SELECT id,client_id,name,mime,size,category,created FROM documents WHERE client_id=? ORDER BY id DESC',(client,)) if r['category']!='fiscal' or permitted(u,'finance')])
+    return send(200,[dict(r) for r in c.execute('SELECT id,client_id,name,mime,size,category,created FROM documents WHERE client_id=? AND deleted_at IS NULL ORDER BY id DESC',(client,)) if r['category']!='fiscal' or permitted(u,'finance')])
    if path.startswith('/api/documents/') and method=='GET':
-    require(u,'documents');r=c.execute('SELECT * FROM documents WHERE id=?',(int(path.rsplit('/',1)[1]),)).fetchone()
+    require(u,'documents');r=c.execute('SELECT * FROM documents WHERE id=? AND deleted_at IS NULL',(int(path.rsplit('/',1)[1]),)).fetchone()
     if not r: raise APIError(404,'Arquivo não encontrado.')
     if r['category']=='fiscal': require(u,'finance')
     return send(200,(DATA/'uploads'/r['path']).read_bytes(),r['mime'],[('Content-Disposition','attachment; filename="documento'+Path(r['path']).suffix+'"')])
    parts=path.strip('/').split('/');kind=parts[1] if len(parts)>1 else ''
    if kind not in FIELDS or len(parts)>3: raise APIError(404,'Rota não encontrada.')
-   require(u,'stock' if kind=='movements' else kind,method in ('POST','PUT'))
-   if kind in ('equipment','orders'): require(u,'clients')
+   require(u,'stock' if kind=='movements' else kind,method in ('POST','PUT','DELETE'))
+   if kind=='sales_inventory':require(u,'finance',method in ('POST','PUT','DELETE'))
+   if kind in ('equipment','orders','purchase_orders','preventive','withdrawals'): require(u,'clients')
    rid=int(parts[2]) if len(parts)==3 else None
    if method=='GET':
     if rid: return send(200,get_record(c,rid,kind))
-    rows=[record(r) for r in c.execute('SELECT * FROM records WHERE kind=? ORDER BY id DESC',(kind,))]
+    rows=[record(r) for r in c.execute('SELECT * FROM records WHERE kind=? AND deleted_at IS NULL ORDER BY id DESC',(kind,))]
     if kind=='stock':
      for row in rows:
-      row['quantity']=sum(json.loads(m['data'])['quantity'] for m in c.execute("SELECT data FROM records WHERE kind='movements'") if json.loads(m['data'])['stock_id']==row['id'])
+      row['quantity']=sum(json.loads(m['data'])['quantity'] for m in c.execute("SELECT data FROM records WHERE kind='movements' AND deleted_at IS NULL") if json.loads(m['data'])['stock_id']==row['id'])
     return send(200,rows)
    if method not in ('POST','PUT') or (method=='PUT' and not rid) or (method=='POST' and rid): raise APIError(404,'Operação não encontrada.')
    if kind=='movements' and method=='PUT': raise APIError(422,'Movimentações são imutáveis; registre uma compensação.')
@@ -288,7 +411,7 @@ def app(environ,start_response):
    def save():
     d=validate(c,kind,body)
     if kind=='movements':
-     balance=sum(json.loads(m['data'])['quantity'] for m in c.execute("SELECT data FROM records WHERE kind='movements'") if json.loads(m['data'])['stock_id']==d['stock_id'])
+     balance=sum(json.loads(m['data'])['quantity'] for m in c.execute("SELECT data FROM records WHERE kind='movements' AND deleted_at IS NULL") if json.loads(m['data'])['stock_id']==d['stock_id'])
      if balance+d['quantity']<0: raise APIError(409,'Estoque insuficiente.')
     if rid:
      old=get_record(c,rid,kind)

@@ -25,7 +25,7 @@ def build():
  instructions='''HUB PIONEIRO ODONTO — INSTALAR PELO WINDOWS
 
 1. Extraia TODOS os arquivos deste ZIP para uma pasta no Windows.
-2. Abra Instalar-Pioneiro.bat com dois cliques, usando o mesmo usuario Windows do app Abrir Debian.
+2. Abra Atualizar-Pioneiro.bat (ou Instalar-Pioneiro.bat) com dois cliques, usando o mesmo usuario Windows do app Abrir Debian.
 3. Digite a senha administrativa do Debian quando ela for solicitada. A senha nao aparece enquanto voce digita.
 4. Aguarde. Se o HTTPS for confirmado, o navegador abre o HUB.
 
@@ -41,6 +41,9 @@ O HTTPS usa Tailscale Funnel em porta livre 8443 ou 10000. Nao altera a rota 443
 Pode haver uma autorizacao adicional do Tailscale se o Funnel nao estiver habilitado para o servidor.
 Esta atualizacao corrige as contas iniciais rachel/diretor para paulovictor/flavio, mantendo os mesmos IDs e dados. As novas senhas iniciais tem 8 caracteres. Depois dessa migracao, reexecutar preserva as senhas existentes.
 
+Novidades 3.0: excluir e restaurar cadastros; documentos personalizados em A4; pedidos de compras, preventiva, retirada de pecas e inventario de vendas com itens e fotos; selecao ou cadastro de cliente dentro do formulario.
+Atualizar preserva os cadastros, arquivos, acessos e senhas existentes.
+
 Este pacote foi validado localmente; a instalacao so e confirmada apos sua execucao real no Debian.
 '''
  package=OUT/'Pioneiro-Instalar-pelo-Windows.zip'
@@ -50,7 +53,7 @@ Este pacote foi validado localmente; a instalacao so e confirmada apos sua execu
    if name.endswith('.bat'):content=content.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')
    z.writestr(name,content)
   z.write(pyz,arcname=pyz.name);z.writestr('Pioneiro-Debian.sha256',sha);z.writestr('LEIA-ME.txt',instructions)
- update=OUT/'Pioneiro-Atualizar-HUB-v2.zip'
+ update=OUT/'Pioneiro-Atualizar-HUB-v3.zip'
  with zipfile.ZipFile(package) as source,zipfile.ZipFile(update,'w',zipfile.ZIP_DEFLATED) as z:
   for entry in source.infolist():z.writestr(entry,source.read(entry.filename))
   z.writestr('Atualizar-Pioneiro.bat',(ROOT/'deploy/Instalar-Pioneiro.bat').read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))
