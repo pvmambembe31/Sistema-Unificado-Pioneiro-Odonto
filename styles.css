@@ -24,3 +24,11 @@ aside{overflow-y:auto}.row-actions{display:flex;gap:6px;flex-wrap:wrap}.danger-t
 .signature-dialog canvas{display:block;width:100%;aspect-ratio:480 / 170;touch-action:none;user-select:none;background:#fff;outline:1px solid #a1adbc;border-radius:6px;cursor:crosshair}
 @media(pointer:coarse){#document-native-print{display:none}}
 @media(max-width:550px){.document-actions{padding:6px 12px}.document-toolbar{padding:10px 12px}.document-preview{flex-basis:60vh}}
+
+.signature-scroll-locked{position:fixed;top:var(--signature-scroll-y);left:0;width:100%;overflow:hidden;overscroll-behavior:none}
+.signature-hint{color:#5d6875;font-size:.875rem;margin:14px 0 9px}
+.signature-dialog .actions [hidden]{display:none}
+.signature-dialog.signature-drawing{overflow:hidden;overscroll-behavior:none;touch-action:none}
+.signature-drawing .signature-name,.signature-drawing .signature-role,.signature-drawing .error{display:none}
+.signature-drawing canvas{width:min(100%,107dvh);margin-inline:auto}
+.signature-drawing .signature-ok{min-width:100px}

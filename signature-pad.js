@@ -5,13 +5,15 @@ window.PioneiroSignaturePad = {
     dialog.innerHTML = `<form>
       <h2>Assinar documento</h2>
       <p class="signature-role"></p>
-      <label>Nome de quem vai assinar
+      <label class="signature-name">Nome de quem vai assinar
         <input name="signer" autocomplete="off" required minlength="2" maxlength="100">
       </label>
-      <label for="signature-canvas">Assine com o dedo ou com o mouse</label>
-      <canvas id="signature-canvas" width="480" height="170" aria-label="Área para desenhar a assinatura"></canvas>
+      <p class="signature-hint" id="signature-hint" aria-live="polite"></p>
+      <canvas id="signature-canvas" width="480" height="170" tabindex="0"
+        aria-label="Área de assinatura" aria-describedby="signature-hint"></canvas>
       <p class="error" role="alert"></p>
       <div class="actions">
+        <button type="button" class="signature-ok primary" hidden>OK</button>
         <button type="button" class="signature-cancel">Cancelar</button>
         <button type="button" class="signature-clear">Limpar</button>
         <button type="submit" class="primary" disabled>Salvar assinatura</button>
@@ -25,8 +27,46 @@ window.PioneiroSignaturePad = {
     const submit = dialog.querySelector('[type=submit]');
     const cancel = dialog.querySelector('.signature-cancel');
     const clear = dialog.querySelector('.signature-clear');
+    const confirm = dialog.querySelector('.signature-ok');
+    const hint = dialog.querySelector('.signature-hint');
     const error = dialog.querySelector('.error');
-    let pointer = null, last = null, ink = null, busy = false;
+    let pointer = null, last = null, ink = null, busy = false, drawing = false;
+    let dialogScroll = 0, pageScrollX = 0, pageScrollY = 0;
+
+    // Também bloqueia gestos que começam fora da caixa ou usam mais de um dedo.
+    const blockGesture = event => {
+      if (event.cancelable) event.preventDefault();
+    };
+    const gestureEvents = ['touchmove', 'wheel', 'gesturestart', 'gesturechange'];
+    function setDrawing(locked) {
+      if (drawing === locked) return;
+      drawing = locked;
+      if (locked) {
+        form.elements.signer.blur();
+        dialogScroll = dialog.scrollTop;
+        pageScrollX = window.scrollX;
+        pageScrollY = window.scrollY;
+        document.body.style.setProperty('--signature-scroll-y', `-${pageScrollY}px`);
+        document.body.classList.add('signature-scroll-locked');
+        for (const type of gestureEvents) document.addEventListener(type, blockGesture, { capture: true, passive: false });
+      } else {
+        const capturedPointer = pointer;
+        pointer = last = null;
+        if (capturedPointer !== null && canvas.hasPointerCapture(capturedPointer)) canvas.releasePointerCapture(capturedPointer);
+        for (const type of gestureEvents) document.removeEventListener(type, blockGesture, true);
+        document.body.classList.remove('signature-scroll-locked');
+        document.body.style.removeProperty('--signature-scroll-y');
+        window.scrollTo({ left: pageScrollX, top: pageScrollY, behavior: 'instant' });
+      }
+      dialog.classList.toggle('signature-drawing', locked);
+      confirm.hidden = !locked;
+      submit.hidden = clear.hidden = cancel.hidden = locked;
+      submit.disabled = locked || !ink;
+      hint.textContent = locked ? 'Assine na caixa e toque em OK.' :
+        ink ? 'Confira a assinatura. Toque na caixa para continuar desenhando.' : 'Toque na caixa para começar a assinar.';
+      dialog.scrollTop = locked ? 0 : dialogScroll;
+      if (dialog.open) (locked ? canvas : ink ? submit : canvas).focus({ preventScroll: true });
+    }
 
     function reset() {
       ctx.fillStyle = '#fff';
@@ -36,6 +76,7 @@ window.PioneiroSignaturePad = {
       ctx.lineCap = ctx.lineJoin = 'round';
       ink = null;
       submit.disabled = true;
+      hint.textContent = 'Toque na caixa para começar a assinar.';
       error.textContent = '';
     }
     function position(event) {
@@ -45,8 +86,15 @@ window.PioneiroSignaturePad = {
         y: (event.clientY - bounds.top) * canvas.height / bounds.height
       };
     }
+    canvas.onclick = () => { if (!busy) setDrawing(true); };
+    canvas.onkeydown = event => {
+      if (!drawing && !busy && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        setDrawing(true);
+      }
+    };
     canvas.onpointerdown = event => {
-      if (busy || pointer !== null || event.button !== 0) return;
+      if (!drawing || busy || pointer !== null || event.button !== 0) return;
       event.preventDefault();
       pointer = event.pointerId;
       last = position(event);
@@ -66,18 +114,24 @@ window.PioneiroSignaturePad = {
         right: Math.max(bounds.right, last.x, next.x), bottom: Math.max(bounds.bottom, last.y, next.y)
       };
       last = next;
-      submit.disabled = false;
     };
     canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
       if (event.pointerId === pointer) { pointer = null; last = null; }
     };
     clear.onclick = reset;
+    confirm.onclick = () => setDrawing(false);
     cancel.onclick = () => dialog.close();
-    dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('cancel', event => {
+      if (drawing || busy) event.preventDefault();
+      if (drawing) setDrawing(false);
+    });
+    dialog.addEventListener('close', () => {
+      setDrawing(false);
+      dialog.remove();
+    }, { once: true });
     form.onsubmit = async event => {
       event.preventDefault();
-      if (!ink || busy) return;
+      if (!ink || busy || drawing) return;
       const name = form.elements.signer.value.trim();
       if (name.length < 2) { error.textContent = 'Preencha o nome de quem assinou.'; return; }
       busy = submit.disabled = clear.disabled = cancel.disabled = true;

@@ -26,13 +26,36 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
    await page.locator(`[data-sign-slot="${slot}"]`).click();
    const pad=page.locator('.signature-dialog');
    await pad.locator('[name=signer]').fill(name);
-   const area=await pad.locator('canvas').boundingBox();
+   const canvas=pad.locator('canvas');
+   assert.equal(await pad.locator('.signature-ok').isVisible(),false);
+   const idle=await canvas.boundingBox();
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:Math.round(idle.x+idle.width/2),y:Math.round(idle.y+idle.height/2)}]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   await pad.locator('.signature-ok').waitFor();
+   assert.equal(await pad.locator('[type=submit]').isVisible(),false);
+   const lockedPositions=()=>page.evaluate(()=>({
+    page:scrollY,pad:document.querySelector('.signature-dialog').scrollTop,
+    viewport:visualViewport.offsetTop,canvas:document.querySelector('#signature-canvas').getBoundingClientRect().top,
+    locked:document.body.classList.contains('signature-scroll-locked')
+   }));
+   const before=await lockedPositions();
+   assert.equal(before.locked,true);
+   const area=await canvas.boundingBox();
    const x=Math.round(area.x+area.width*.2),y=Math.round(area.y+area.height*.52);
    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
    for(const [dx,dy] of [[18,-25],[33,14],[54,-13],[79,9],[105,-6]]){
     await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx,y:y+dy}]});
    }
    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   // Um gesto iniciado fora da caixa também deve respeitar o bloqueio.
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:10,y:area.y+80}]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:10,y:area.y-70}]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   assert.deepEqual(await lockedPositions(),before);
+   await pad.getByRole('button',{name:'OK',exact:true}).click();
+   assert.equal((await lockedPositions()).locked,false);
+   assert.equal(await pad.getByRole('button',{name:'Limpar',exact:true}).isVisible(),true);
+   assert.equal(await pad.getByRole('button',{name:'Cancelar',exact:true}).isVisible(),true);
    await pad.getByRole('button',{name:'Salvar assinatura'}).click();
    await pad.waitFor({state:'detached'});
   }
