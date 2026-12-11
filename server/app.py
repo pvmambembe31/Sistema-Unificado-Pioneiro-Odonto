@@ -8,6 +8,7 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 from pathlib import Path
 import secrets
 import sqlite3
@@ -61,6 +62,12 @@ def init():
   CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,client_id INTEGER NOT NULL REFERENCES records(id),name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,category TEXT NOT NULL,hash TEXT NOT NULL,path TEXT NOT NULL,created TEXT NOT NULL,author INTEGER NOT NULL REFERENCES users(id),UNIQUE(client_id,hash));
   CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,user_id INTEGER NOT NULL,action TEXT NOT NULL,kind TEXT NOT NULL,record_id INTEGER);
   CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,count INTEGER NOT NULL,until REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS document_signatures (
+   kind TEXT NOT NULL, record_id INTEGER NOT NULL, edition TEXT NOT NULL,
+   slot INTEGER NOT NULL, signer TEXT NOT NULL, image TEXT NOT NULL,
+   signed_at TEXT NOT NULL, author INTEGER NOT NULL REFERENCES users(id),
+   PRIMARY KEY(kind,record_id,edition,slot)
+  );
   CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY,kind TEXT NOT NULL,record_id INTEGER NOT NULL,label TEXT NOT NULL,payload TEXT NOT NULL,deleted_at TEXT NOT NULL,actor INTEGER NOT NULL,restored_at TEXT);
   ''')
   for table in ('records','documents'):
@@ -219,6 +226,41 @@ def restore_trash(c,u,tid):
  check_balances(c);c.execute('UPDATE trash SET restored_at=? WHERE id=?',(now(),tid));audit(c,u,'restore',entry['kind'],entry['record_id'])
  return {'ok':True,'restored':trash_counts(plan)}
 
+def document_signatures(c,u,method,kind,rid,edition,body,version):
+ if kind not in FORM_KINDS | {'orders','inventory'} or not re.fullmatch('[a-f0-9]{64}',edition):
+  raise APIError(404,'Documento não encontrado.')
+ write=method=='POST'
+ require(u,'equipment' if kind=='inventory' else kind,write)
+ if kind in {'inventory','orders','purchase_orders','preventive','withdrawals'}:require(u,'clients')
+ if kind=='sales_inventory':require(u,'finance',write)
+ if write:c.execute('BEGIN IMMEDIATE')
+ record=get_record(c,rid,'clients' if kind=='inventory' else kind)
+ if write:
+  if kind!='inventory' and version!=str(record['version']):
+   raise APIError(409,'O documento foi alterado. Atualize os dados e abra a versão atual para assinar.')
+  slot,name,image=body.get('slot'),body.get('name'),body.get('image')
+  if type(slot) is not int or slot not in (0,1) or not isinstance(name,str) or not 2<=len(name.strip())<=100:
+   raise APIError(422,'Informe o nome de quem assinou.')
+  prefix='data:image/jpeg;base64,'
+  if not isinstance(image,str) or len(image)>48000 or not image.startswith(prefix):
+   raise APIError(422,'Desenhe a assinatura no campo indicado.')
+  try:raw=base64.b64decode(image[len(prefix):],validate=True)
+  except ValueError:raise APIError(422,'Imagem de assinatura inválida.')
+  if not raw.startswith(b'\xff\xd8\xff') or not raw.endswith(b'\xff\xd9'):
+   raise APIError(422,'Imagem de assinatura inválida.')
+  fields=(kind,rid,edition,slot)
+  previous=c.execute('SELECT signer,image FROM document_signatures WHERE kind=? AND record_id=? AND edition=? AND slot=?',fields).fetchone()
+  if previous:
+   if previous['signer']!=name.strip() or previous['image']!=image:
+    raise APIError(409,'Este campo já foi assinado. Reabra o documento para ver a assinatura.')
+  else:
+   c.execute('INSERT INTO document_signatures VALUES(?,?,?,?,?,?,?,?)',(*fields,name.strip(),image,now(),u['id']))
+   audit(c,u,'sign',kind,rid)
+ return [dict(row) for row in c.execute(
+  'SELECT slot,signer,image,signed_at FROM document_signatures WHERE kind=? AND record_id=? AND edition=? ORDER BY slot',
+  (kind,rid,edition))]
+
+
 def dedupe_key(kind,d):
  if kind=='clients' and d.get('document'): return ''.join(x for x in d['document'] if x.isalnum()).lower() or None
  if kind=='equipment': return f"{d['client_id']}:{d['brand'].casefold()}:{d['serial'].casefold()}"
@@ -320,6 +362,10 @@ def app(environ,start_response):
      if not 8<=len(str(body['password']))<=128: raise APIError(422,'Senha deve ter entre 8 e 128 caracteres.')
      c.execute('UPDATE users SET password=? WHERE id=?',(password_hash(body['password']),rid))
     c.execute('DELETE FROM sessions WHERE user_id=?',(rid,));audit(c,u,'update','users',rid);return send(200,{'ok':True})
+   signature_route=re.fullmatch(r'/api/signatures/([a-z_]+)/([0-9]+)/([a-f0-9]{64})',path)
+   if signature_route and method in ('GET','POST'):
+    kind,rid,edition=signature_route.groups()
+    return send(200,document_signatures(c,u,method,kind,int(rid),edition,body,environ.get('HTTP_IF_MATCH','')))
    if path=='/api/trash' and method=='GET':
     if u['role']!='admin':raise APIError(403,'A lixeira é restrita aos administradores.')
     return send(200,[{**{k:r[k] for k in ('id','kind','record_id','label','deleted_at')},'counts':trash_counts(json.loads(r['payload']))} for r in c.execute('SELECT id,kind,record_id,label,payload,deleted_at FROM trash WHERE restored_at IS NULL ORDER BY deleted_at DESC')])

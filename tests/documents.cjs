@@ -8,7 +8,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
  const server=cp.spawn('python',['-B','server/app.py','serve','--port','18089'],{cwd:root,env,windowsHide:true,stdio:'ignore'});let browser;
  try{
   for(let i=0;i<50;i++){try{if((await fetch('http://127.0.0.1:18089/')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
-  browser=await chromium.launch({headless:true,executablePath:process.env.HUB_CHROME});const page=await browser.newPage({viewport:{width:1440,height:1050}}),errors=[];page.setDefaultTimeout(18000);page.on('pageerror',e=>errors.push(e.message));
+  browser=await chromium.launch({headless:true,executablePath:process.env.HUB_CHROME,downloadsPath:out});const page=await browser.newPage({viewport:{width:1440,height:1050}}),errors=[];page.setDefaultTimeout(18000);page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:18089/');await page.locator('#username').fill('test');await page.locator('#password').fill(password);await page.getByRole('button',{name:'Entrar no HUB',exact:true}).click();await page.getByRole('heading',{name:/Olá, Paulo/}).waitFor();
   const api=(kind,body)=>page.evaluate(async({kind,body})=>window.api?window.api(kind,{method:'POST',body,headers:{'Idempotency-Key':crypto.randomUUID()}}):api(kind,{method:'POST',body,headers:{'Idempotency-Key':crypto.randomUUID()}}),{kind,body});
   const client=await api('clients',{name:'SECONCI — conferência',document:'12.345.678/0001-00',contact:'Responsável de teste',address:'Rua de referência, 100 · Rio de Janeiro',phone:'(21) 3000-0000'});
@@ -17,6 +17,45 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.evaluate(()=>refresh());
   async function pdf(name,expectedPages=1){await page.locator('#document-preview-frame').waitFor();await page.waitForFunction(()=>PioneiroDocuments.latestHTML);const html=await page.evaluate(()=>PioneiroDocuments.latestHTML),printPage=await browser.newPage();await printPage.setContent(html,{waitUntil:'networkidle'});const renderedText=await printPage.locator('body').innerText();const file=path.join(out,name+'.pdf');await printPage.pdf({path:file,preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false});const info=cp.execFileSync('pdfinfo',[file],{encoding:'utf8',windowsHide:true});const count=Number(info.match(/Pages:\s+(\d+)/)[1]);assert.match(info,/Page size:.*\(A4\)/);if(expectedPages!==null)assert.equal(count,expectedPages,name+' deve caber em uma folha A4');await printPage.screenshot({path:path.join(out,name+'.png'),fullPage:true});await printPage.close();await page.locator('#document-close').click();console.log(name+': '+count+' página(s) A4');return {file,count,text:renderedText};}
   await page.evaluate(id=>showOS(id),order.id);await pdf('01-ordem-de-servico');
+  // Toque real emulado no Chrome e exportação pelo próprio botão disponível no celular.
+  await page.setViewportSize({width:390,height:844});
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+  await page.evaluate(id=>showOS(id),order.id);
+  for(const [slot,name] of [[0,'Paulo Victor'],[1,'Responsável no atendimento']]){
+   await page.locator(`[data-sign-slot="${slot}"]`).click();
+   const pad=page.locator('.signature-dialog');
+   await pad.locator('[name=signer]').fill(name);
+   const area=await pad.locator('canvas').boundingBox();
+   const x=Math.round(area.x+area.width*.2),y=Math.round(area.y+area.height*.52);
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+   for(const [dx,dy] of [[18,-25],[33,14],[54,-13],[79,9],[105,-6]]){
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx,y:y+dy}]});
+   }
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   await pad.getByRole('button',{name:'Salvar assinatura'}).click();
+   await pad.waitFor({state:'detached'});
+  }
+  await page.locator('#document-close').click();
+  await page.reload();
+  await page.getByRole('heading',{name:/Olá, Paulo/}).waitFor();
+  await page.evaluate(id=>showOS(id),order.id);
+  await page.frameLocator('#document-preview-frame').getByText('Responsável no atendimento',{exact:true}).waitFor();
+  assert.equal(await page.frameLocator('#document-preview-frame').locator('img[alt="Assinatura manuscrita"]').count(),2);
+  await page.locator('#document-print').click();
+  const download=page.locator('#document-download');
+  await download.waitFor();
+  const [savedPDF]=await Promise.all([page.waitForEvent('download'),download.click()]);
+  const signedFile=path.join(out,'00-os-assinada-celular.pdf');
+  await savedPDF.saveAs(signedFile);
+  const signedInfo=cp.execFileSync('pdfinfo',[signedFile],{encoding:'utf8',windowsHide:true});
+  assert.match(signedInfo,/Pages:\s+1/);
+  assert.match(signedInfo,/Page size:.*\(A4\)/);
+  await page.locator('#document-close').click();
+  await page.setViewportSize({width:1440,height:1050});
+  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  console.log('OS assinada por toque, reaberta e baixada em PDF A4: OK.');
+
   // Retirada: cadastrar cliente sem perder o documento em edição.
   await page.locator('nav [data-nav="withdrawals"]').click();await page.locator('[data-new="withdrawals"]').click();await page.locator('#business-new-client').click();await page.locator('#field-name').fill('Cliente criado na retirada');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#business-form').waitFor();assert.notEqual(await page.locator('#business-client_id').inputValue(),'');await page.locator('[data-row="0"][data-field="name"]').fill('Autoclave');await page.locator('[data-row="0"][data-field="brand"]').fill('Stermax');await page.locator('[data-row="0"][data-field="serial"]').fill('RET-001');await page.locator('[data-row="0"][data-field="issue"]').fill('Avaliação do sistema de aquecimento.');await page.locator('[data-row="0"][data-field="accessories"]').fill('Cabo de alimentação e duas bandejas');await page.getByRole('button',{name:'Salvar e gerar PDF',exact:true}).click();await pdf('02-retirada');
   // Pedido, preventiva e inventário de vendas, com dados reais de formulário.

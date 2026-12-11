@@ -29,6 +29,27 @@ class HubTest(unittest.TestCase):
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_signatures_require_access_and_guard_document_revision(self):
+  import base64
+  client=self.client()
+  order=self.create('orders',{'client_id':client['id'],'date':'2026-12-11','issue':'Revisão','status':'Aberta'})
+  path=f"signatures/orders/{order['id']}/"+'a'*64
+  image='data:image/jpeg;base64,'+base64.b64encode(b'\xff\xd8\xffsignature\xff\xd9').decode()
+  headers={'HTTP_IF_MATCH':str(order['version'])}
+  first={'slot':0,'name':'Técnico','image':image};second={'slot':1,'name':'Responsável','image':image}
+  self.assertEqual(self.request('POST',path,first,self.finance,headers)[0],403)
+  self.assertEqual(self.request('POST',path,first,self.tech,{'HTTP_IF_MATCH':'99'})[0],409)
+  self.assertEqual(self.request('POST',path,{**first,'image':'invalid'},self.tech,headers)[0],422)
+  self.assertEqual(self.request('POST',path,first,self.tech,headers)[0],200)
+  self.assertEqual(self.request('POST',path,first,self.tech,headers)[0],200)
+  self.assertEqual(self.request('POST',path,{**first,'name':'Outro'},self.tech,headers)[0],409)
+  self.assertEqual(self.request('POST',path,second,self.tech,headers)[0],200)
+  status,signatures=self.request('GET',path,token=self.admin)
+  self.assertEqual(status,200)
+  self.assertEqual([item['signer'] for item in signatures],['Técnico','Responsável'])
+  self.assertTrue(all(item['signed_at'] for item in signatures))
+  self.assertEqual(self.request('GET',path[:-64]+'b'*64,token=self.admin)[1],[])
+  self.assertEqual(self.request('GET',path,token=None)[0],401)
  def test_additive_migration_preserves_existing_records_and_access(self):
   client=self.client()
   with app.db() as c:
