@@ -1,5 +1,15 @@
 # Pioneiro Odonto HUB — primeira versão
 
+## Atualização 2.0 — identidade, relatórios e acesso persistente
+
+- Logo oficial da Pioneiro Médico & Odonto, cores vinho `#801537` e azul-marinho `#102d49`, novas telas de login, painel e gerador de relatórios.
+- O gerador está no menu e no painel: relatórios de OS, financeiro, inventário, estoque e gerencial completo; atalhos diário, semanal, mensal e mês anterior; filtros por cliente, técnico e situação; PDF pela impressão e CSV compatível com Excel. Inventário e estoque são posições atuais; serviços e financeiro respeitam o período.
+- A opção marcada “Continuar conectado” guarda o token neste navegador, com sessão sem data de expiração no servidor. Sair, revogar o acesso ou apagar os dados do navegador encerra esse acesso. A senha não é salva em texto no armazenamento do aplicativo; o formulário usa o gerenciador de senhas do navegador quando suportado.
+- Senhas a partir de 8 caracteres; troca da própria senha em “Meu acesso”, mantendo a sessão atual e revogando as outras.
+- O atualizador migra somente as contas iniciais `rachel` e `diretor` para `paulovictor` (Paulo Victor) e `flavio` (Flávio), conserva IDs/autoria e gera senhas iniciais de 8 caracteres. Novas execuções não redefinem essas senhas. Outros usuários permanecem como cadastrados.
+- Extraia `Pioneiro-Atualizar-HUB-v2.zip` e execute `Atualizar-Pioneiro.bat` no Windows para aplicar a API, relatórios, sessões e contas no Debian. O pacote verifica a instalação e abre o arquivo privado dos acessos.
+- Verificação local: 10 testes da API, 7 testes do instalador/migração e teste E2E no Chrome aprovados. Cobrem sessão sem prazo, persistência em novo contexto de navegador, exportação CSV, inventário por cliente, isolamento financeiro e preservação dos IDs na migração. A aplicação no Debian depende da execução do atualizador.
+
 Nova aplicação em `hub/`, API em `server/`. O sistema antigo da raiz foi preservado. Referência analisada: `js/modules/serviceOrder.js`, `inventory.js` e `main.js` do repositório Sistema-Unificado-Pioneiro-Odonto. Antes, os formulários usavam localStorage; não havia banco compartilhado nem autenticação no servidor. Dados antigos não são importados automaticamente.
 
 ## Recursos implementados
@@ -28,6 +38,16 @@ python server/app.py serve
 ```
 
 Abra `http://127.0.0.1:8080`. Crie dois administradores separados para o proprietário e você. Não há senha padrão ou dados fictícios carregados.
+
+## Instalar pelo Windows sem operar a tela do Debian
+
+O pacote `downloads/Pioneiro-Instalar-pelo-Windows.zip` contém o `.bat`, o coordenador Python e o instalador Debian autocontido. Extraia todos os arquivos no Windows e execute `Instalar-Pioneiro.bat`. Ele usa a configuração existente do aplicativo Abrir Debian (nome de rede, endereço atual e chave local; nenhuma chave é incluída no pacote), transfere por SCP e executa sudo com terminal interativo. A senha administrativa é digitada diretamente no sudo e não é recebida ou armazenada pelo programa.
+
+O instalador cria uma versão em `/opt/pioneiro-hub/releases`, mantém os dados em `/var/lib/pioneiro-hub`, ativa o serviço na porta local 43129 e o timer de backup. Os logins iniciais `rachel` e `diretor` têm senhas aleatórias, salvas no Windows em `%LOCALAPPDATA%\PioneiroOdonto\ACESSOS-PRIVADOS.txt`. Reinstalação preserva contas e dados. O comprovante fica em `resultado-instalacao.json` na mesma pasta. O instalador valida login, gravação e recuperação de anexo, integridade do SQLite e geração de backup; os registros sintéticos de verificação são removidos pelo próprio instalador.
+
+O acesso externo utiliza o Tailscale já existente, com Funnel HTTPS em porta exclusiva 8443 ou 10000. O instalador verifica ocupação e não altera as rotas 443 de outros aplicativos. Se a configuração do Tailscale exigir autorização adicional, ou se a conta Debian não puder usar sudo, a execução informa a falha; não declara acesso online sem verificar. Python 3.11+, systemd, sudo e Tailscale são pré-requisitos. Nenhuma reinstalação automática do sistema é feita.
+
+Para reconstruir o ZIP: `python -B deploy/build_installer.py`. Quatro testes locais do instalador aprovados: hashes/conteúdo do pacote, preservação de rotas existentes, escolha de porta livre e reconhecimento da própria rota em reinstalação. Não houve execução administrativa real no Debian durante a preparação do pacote.
 
 ## Debian
 

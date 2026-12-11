@@ -93,5 +93,26 @@ class HubTest(unittest.TestCase):
    return self.request('PUT',f"clients/{client['id']}",{'name':f'Editor {i}'},self.admin,{'HTTP_IF_MATCH':'1','HTTP_IDEMPOTENCY_KEY':f'parallel-{i}'})[0]
   with ThreadPoolExecutor(max_workers=2) as pool: statuses=list(pool.map(update,[1,2]))
   self.assertEqual(sorted(statuses),[200,409])
+ def test_persistent_session_has_no_deadline_and_can_be_revoked(self):
+  result=self.request('POST','login',{'username':'admin','password':'senha-teste-12345','remember':True})[1]
+  digest=app.hashlib.sha256(result['token'].encode()).hexdigest()
+  with app.db() as c:self.assertEqual(c.execute('SELECT expires FROM sessions WHERE token=?',(digest,)).fetchone()['expires'],0)
+  from unittest.mock import patch
+  with patch.object(app.time,'time',return_value=999999999999):self.assertEqual(self.request('GET','me',token=result['token'])[0],200)
+  self.assertEqual(self.request('POST','logout',token=result['token'])[0],200)
+  self.assertEqual(self.request('GET','me',token=result['token'])[0],401)
+ def test_eight_character_password_and_self_change_keep_current_session(self):
+  self.assertEqual(self.request('POST','account',{'new_password':'Curta123'},self.admin)[0],200)
+  self.assertEqual(self.request('GET','me',token=self.admin)[0],200)
+  self.assertEqual(self.request('POST','login',{'username':'admin','password':'Curta123'})[0],200)
+  self.assertEqual(self.request('POST','account',{'new_password':'1234567'},self.admin)[0],422)
+ def test_report_filters_inventory_stock_and_finance_access(self):
+  c=self.client();other=self.create('clients',{'name':'Outro cliente'})
+  for cid,tech,status in [(c['id'],'Paulo','Concluída'),(other['id'],'Flávio','Aberta')]:self.create('orders',{'client_id':cid,'technician':tech,'date':'2026-12-11','issue':'Revisão','status':status})
+  self.create('equipment',{'client_id':c['id'],'unit':'Unidade 1','room':'Sala 1','name':'Cadeira','brand':'Dabi','serial':'A1'})
+  self.create('stock',{'name':'Peça','sku':'P1','minimum':1})
+  path=f"reports?start=2026-12-01&end=2026-12-31&kind=full&client_id={c['id']}&technician=Paulo&status=Conclu%C3%ADda"
+  status,report=self.request('GET',path,token=self.admin);self.assertEqual(status,200);self.assertEqual(report['total'],1);self.assertEqual(report['by_day'][0]['completed'],1);self.assertEqual(len(report['equipment']),1);self.assertEqual(report['stock'][0]['quantity'],0)
+  status,report=self.request('GET',path,token=self.tech);self.assertEqual(status,200);self.assertNotIn('finance',report);self.assertNotIn('equipment',report);self.assertNotIn('stock',report)
 
 if __name__=='__main__': unittest.main()

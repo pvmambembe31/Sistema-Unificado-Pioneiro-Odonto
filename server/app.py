@@ -167,14 +167,23 @@ def app(environ,start_response):
      c.execute('INSERT OR REPLACE INTO attempts VALUES(?,?,?)',(attempt_key,count,time.time()+900)); c.commit()
      raise APIError(401,'Usuário ou senha inválidos.')
     token=secrets.token_urlsafe(48)
-    c.execute('DELETE FROM attempts WHERE key=?',(attempt_key,));c.execute('DELETE FROM sessions WHERE expires<?',(time.time(),))
-    c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],time.time()+28800))
-    return send(200,{'token':token,'user':user_public(u)})
+    c.execute('DELETE FROM attempts WHERE key=?',(attempt_key,));c.execute('DELETE FROM sessions WHERE expires>0 AND expires<?',(time.time(),))
+    persistent=body.get('remember',True) is not False
+    c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],0 if persistent else time.time()+28800))
+    return send(200,{'token':token,'user':user_public(u),'persistent':persistent})
    token=environ.get('HTTP_AUTHORIZATION','').removeprefix('Bearer ')
    hashed=hashlib.sha256(token.encode()).hexdigest()
-   u=c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expires>? AND u.active=1',(hashed,time.time())).fetchone()
+   u=c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND (s.expires=0 OR s.expires>?) AND u.active=1',(hashed,time.time())).fetchone()
    if not u: raise APIError(401,'Entre com seu usuário e senha.')
    if path=='/api/me' and method=='GET': return send(200,user_public(u))
+   if path=='/api/account' and method=='POST':
+    password=str(body.get('new_password',''))
+    if not 8<=len(password)<=128:raise APIError(422,'Use uma senha entre 8 e 128 caracteres.')
+    c.execute('UPDATE users SET password=? WHERE id=?',(password_hash(password),u['id']))
+    c.execute('DELETE FROM sessions WHERE user_id=? AND token<>?',(u['id'],hashed))
+    audit(c,u,'password','users',u['id']);return send(200,{'ok':True})
+   if path=='/api/session/persist' and method=='POST':
+    c.execute('UPDATE sessions SET expires=0 WHERE token=?',(hashed,));return send(200,{'ok':True,'persistent':True})
    if path=='/api/logout' and method=='POST':
     c.execute('DELETE FROM sessions WHERE token=?',(hashed,)); return send(200,{'ok':True})
    if path=='/api/users':
@@ -182,7 +191,7 @@ def app(environ,start_response):
     if method=='GET': return send(200,[user_public(r) for r in c.execute('SELECT * FROM users ORDER BY name')])
     if method=='POST':
      username=str(body.get('username','')).strip().lower();password=str(body.get('password','')); role=body.get('role');permissions=body.get('permissions',{})
-     if not username or len(username)>100 or len(password)<12 or role not in ('admin','staff') or not str(body.get('name','')).strip(): raise APIError(422,'Informe nome, usuário, perfil e senha com pelo menos 12 caracteres.')
+     if not username or len(username)>100 or not 8<=len(password)<=128 or role not in ('admin','staff') or not str(body.get('name','')).strip(): raise APIError(422,'Informe nome, usuário, perfil e senha com pelo menos 8 caracteres.')
      if not isinstance(permissions,dict) or any(k not in MODULES or not isinstance(v,list) or any(p not in ('read','write') for p in v) or ('write' in v and 'read' not in v) for k,v in permissions.items()): raise APIError(422,'Permissões inválidas.')
      if body.get('employee_id'): get_record(c,body['employee_id'],'employees')
      rid=c.execute('INSERT INTO users(username,name,password,role,permissions,employee_id) VALUES(?,?,?,?,?,?)',(username,body['name'],password_hash(password),role,json.dumps(permissions),body.get('employee_id') or None)).lastrowid
@@ -201,22 +210,35 @@ def app(environ,start_response):
      if rid==u['id'] and not body['active']: raise APIError(422,'Você não pode desativar seu próprio acesso.')
      c.execute('UPDATE users SET active=? WHERE id=?',(body['active'],rid))
     if 'password' in body:
-     if len(str(body['password']))<12: raise APIError(422,'Senha deve ter pelo menos 12 caracteres.')
+     if not 8<=len(str(body['password']))<=128: raise APIError(422,'Senha deve ter entre 8 e 128 caracteres.')
      c.execute('UPDATE users SET password=? WHERE id=?',(password_hash(body['password']),rid))
     c.execute('DELETE FROM sessions WHERE user_id=?',(rid,));audit(c,u,'update','users',rid);return send(200,{'ok':True})
    if path=='/api/audit' and method=='GET':
     if u['role']!='admin': raise APIError(403,'Acesso restrito.')
     return send(200,[dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 200')])
    if path=='/api/reports' and method=='GET':
-    require(u,'reports');require(u,'orders')
+    require(u,'reports')
     query=parse_qs(environ.get('QUERY_STRING',''));start=query.get('start',[''])[0];end=query.get('end',[''])[0]
+    kind=query.get('kind',['orders'])[0]
+    if kind not in ('orders','finance','equipment','stock','full'):raise APIError(422,'Tipo de relatório inválido.')
+    if kind!='full':require(u,kind)
     try: dt.date.fromisoformat(start);dt.date.fromisoformat(end)
     except ValueError: raise APIError(422,'Informe um período válido.')
     if start>end: raise APIError(422,'Período inválido.')
-    orders=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='orders'") if start<=json.loads(r['data'])['date']<=end]
-    result={'start':start,'end':end,'orders':orders,'total':len(orders),'completed':sum(o['status']=='Concluída' for o in orders)}
+    client_id=query.get('client_id',[''])[0];technician=query.get('technician',[''])[0];status_filter=query.get('status',[''])[0]
+    if client_id:client_id=int(client_id);get_record(c,client_id,'clients')
+    def selected(d):return (not client_id or d.get('client_id')==client_id)
+    orders=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='orders'") if start<=json.loads(r['data'])['date']<=end and selected(json.loads(r['data'])) and (not technician or json.loads(r['data']).get('technician','')==technician) and (not status_filter or json.loads(r['data']).get('status')==status_filter)] if permitted(u,'orders') else []
+    result={'kind':kind,'start':start,'end':end,'generated_at':now(),'client_id':client_id or None,'technician':technician,'status':status_filter,'orders':orders,'total':len(orders),'completed':sum(o['status']=='Concluída' for o in orders)}
+    result['by_day']=[{'date':day,'total':sum(o['date']==day for o in orders),'completed':sum(o['date']==day and o['status']=='Concluída' for o in orders)} for day in sorted({o['date'] for o in orders})]
+    if permitted(u,'clients'):result['clients']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='clients'") if not client_id or r['id']==client_id]
+    if permitted(u,'equipment'):result['equipment']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='equipment'") if selected(json.loads(r['data']))]
+    if permitted(u,'stock'):
+     movements=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='movements'")]
+     result['stock']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='stock'")]
+     for item in result['stock']:item['quantity']=sum(m['quantity'] for m in movements if m['stock_id']==item['id'])
     if permitted(u,'finance'):
-     entries=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='finance'") if start<=json.loads(r['data'])['date']<=end]
+     entries=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='finance'") if start<=json.loads(r['data'])['date']<=end and selected(json.loads(r['data']))]
      result['finance']=entries
      result['received_cents']=sum(e['amount_cents'] for e in entries if e['type']=='Receita' and e['status']=='Pago')
      result['paid_cents']=sum(e['amount_cents'] for e in entries if e['type']=='Despesa' and e['status']=='Pago')
@@ -288,8 +310,8 @@ class ThreadingServer(ThreadingMixIn,WSGIServer): daemon_threads=True
 if __name__=='__main__':
  parser=argparse.ArgumentParser();parser.add_argument('command',choices=['serve','create-admin','backup']);parser.add_argument('--host',default='127.0.0.1');parser.add_argument('--port',type=int,default=8080);args=parser.parse_args();init()
  if args.command=='create-admin':
-  username=input('Usuário: ').strip().lower();name=input('Nome: ').strip();pwd=getpass.getpass('Senha (mínimo 12 caracteres): ')
-  if not username or not name or len(pwd)<12: raise SystemExit('Dados inválidos.')
+  username=input('Usuário: ').strip().lower();name=input('Nome: ').strip();pwd=getpass.getpass('Senha (mínimo 8 caracteres): ')
+  if not username or not name or not 8<=len(pwd)<=128: raise SystemExit('Dados inválidos.')
   with db() as c: c.execute('INSERT INTO users(username,name,password,role,permissions) VALUES(?,?,?,?,?)',(username,name,password_hash(pwd),'admin','{}'))
   print('Administrador criado.')
  elif args.command=='backup':

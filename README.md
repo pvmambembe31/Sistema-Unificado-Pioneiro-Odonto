@@ -1,13 +1,13 @@
 # Pioneiro Odonto HUB
 
-**Abrir o HUB:** https://pvmambembe31.github.io/Sistema-Unificado-Pioneiro-Odonto/
+Nova central de operações com clientes, inventário por unidade/sala, ordens de serviço, estoque, financeiro, documentos, funcionários e permissões.
 
-O GitHub Pages publica a interface atual diretamente na pagina inicial. Os logins, as permissoes, o banco de dados, os documentos e os backups ficam no servidor Debian.
+**Endereco principal do HUB (GitHub Pages):** https://pvmambembe31.github.io/Sistema-Unificado-Pioneiro-Odonto/
 
-**Servidor Debian:** https://debian.tail4baef6.ts.net:8443/
+**Servidor Debian (API, banco e anexos):** https://debian.tail4baef6.ts.net:8443/
 
-Clientes, inventario por unidade e sala, ordens de servico, estoque, financeiro restrito, documentos, funcionarios e relatorios.
+O GitHub guarda o código e pode servir a interface. O login, o banco de dados e os anexos são processados e armazenados no Debian. A interface do Pages se conecta ao mesmo servidor Debian.
 
-A versao anterior foi preservada em [legacy-index.html](legacy-index.html). O codigo da aplicacao tambem esta em `hub/`, e a API esta em `server/`.
+A pagina inicial do Pages carrega diretamente o novo HUB, com seus arquivos na raiz. O formulario antigo foi preservado em [legacy-index.html](legacy-index.html), com seus arquivos originais em `css/`, `js/` e `assets/`.
 
-Nao publique senhas, chaves ou arquivos de acessos iniciais neste repositorio.
+O código atual fica em `hub/` e `server/`. Veja [IMPLEMENTACAO.md](IMPLEMENTACAO.md) para os detalhes técnicos. Não coloque senhas, chaves ou os arquivos de acesso inicial neste repositório.
