@@ -55,16 +55,8 @@ function previewOrderPhoto(photo, index) {
   lightbox.showModal();
 }
 
-async function editOrderPhotos(id) {
-  let bundle;
-  try { bundle = await loadOrderPhotos(id); }
-  catch (error) {
-    if (error.status === 404) throw Error('Atualize o HUB no Debian para anexar fotos à OS.');
-    throw error;
-  }
-  const { order, photos } = bundle;
-  const writable = can('orders', true);
-  dialog(`Fotos da ${num(order)}`, `<form id="order-photo-form">
+function orderPhotoFields(writable = true) {
+  return `
     ${writable ? `<p class="muted">Registre a vista geral do equipamento e os pontos verificados. Você pode anexar até 8 fotos.</p>
     <div class="order-photo-pickers">
       <button type="button" data-pick="camera">Tirar foto</button>
@@ -74,13 +66,13 @@ async function editOrderPhotos(id) {
     </div>` : ''}
     <div class="order-photo-grid"></div>
     <p class="error" role="alert"></p>
-    ${writable ? `<p class="muted">Se a OS já foi assinada, qualquer alteração nas fotos ou legendas exige novas assinaturas.</p>
-      <div class="actions"><button type="submit" class="primary">Salvar fotos</button></div>` : ''}
-  </form>`);
-  const panel = $('#order-photo-form');
+  `;
+}
+
+function mountOrderPhotoFields(panel, photos, { writable = true, onBusy = () => {} } = {}) {
   const grid = panel.querySelector('.order-photo-grid');
   const error = panel.querySelector('.error');
-  let busy = false, lastPayload = '', requestKey = crypto.randomUUID();
+  let busy = false;
 
   function draw() {
     grid.innerHTML = photos.length ? photos.map((photo, i) => `<article class="order-photo-card">
@@ -91,7 +83,7 @@ async function editOrderPhotos(id) {
         <input data-caption="${i}" maxlength="240" value="${esc(photo.caption)}" placeholder="Ex.: conector esquerdo sem dano aparente">
       </label><button type="button" class="danger-text" data-remove="${i}">Remover</button>` :
         `<p>${esc(photo.caption || 'Sem legenda')}</p>`}
-    </article>`).join('') : '<p class="muted">Esta OS ainda não tem fotos.</p>';
+    </article>`).join('') : '<p class="muted">Nenhuma foto anexada.</p>';
     grid.querySelectorAll('[data-preview]').forEach(button => {
       const i = Number(button.dataset.preview);
       button.onclick = () => previewOrderPhoto(photos[i], i);
@@ -109,13 +101,14 @@ async function editOrderPhotos(id) {
     panel.querySelectorAll('[data-pick]').forEach(button => {
       button.disabled = busy || photos.length >= ORDER_PHOTO_LIMIT;
     });
-    panel.querySelectorAll('[data-caption],[data-remove],[type=submit]').forEach(control => {
+    panel.querySelectorAll('[data-caption],[data-remove]').forEach(control => {
       control.disabled = busy;
     });
+    onBusy(busy);
   }
 
   panel.querySelectorAll('[data-pick]').forEach(button => {
-    const input = panel.elements[button.dataset.pick];
+    const input = panel.querySelector(`input[name="${button.dataset.pick}"]`);
     button.onclick = () => input.click();
     input.onchange = async () => {
       const files = [...input.files];
@@ -134,14 +127,41 @@ async function editOrderPhotos(id) {
       draw();
     };
   });
+  draw();
+  return {
+    get busy() { return busy; },
+    setBusy(value) { busy = value; drawButtons(); }
+  };
+}
+
+async function editOrderPhotos(id) {
+  let bundle;
+  try { bundle = await loadOrderPhotos(id); }
+  catch (error) {
+    if (error.status === 404) throw Error('Atualize o HUB no Debian para anexar fotos à OS.');
+    throw error;
+  }
+  const { order, photos } = bundle;
+  const writable = can('orders', true);
+  dialog(`Fotos da ${num(order)}`, `<form id="order-photo-form">
+    <div class="order-photo-fields">${orderPhotoFields(writable)}</div>
+    ${writable ? `<p class="muted">Se a OS já foi assinada, qualquer alteração nas fotos ou legendas exige novas assinaturas.</p>
+      <div class="actions"><button type="submit" class="primary">Salvar fotos</button></div>` : ''}
+  </form>`);
+  const panel = $('#order-photo-form');
+  const error = panel.querySelector('.error');
+  const submit = panel.querySelector('[type=submit]');
+  const editor = mountOrderPhotoFields(panel.querySelector('.order-photo-fields'), photos, {
+    writable, onBusy: value => { if (submit) submit.disabled = value; }
+  });
+  let lastPayload = '', requestKey = crypto.randomUUID();
   panel.onsubmit = async event => {
     event.preventDefault();
-    if (!writable || busy) return;
+    if (!writable || editor.busy) return;
     const payload = JSON.stringify(photos);
     if (lastPayload && payload !== lastPayload) requestKey = crypto.randomUUID();
     lastPayload = payload;
-    busy = true;
-    drawButtons();
+    editor.setBusy(true);
     error.textContent = '';
     try {
       const saved = await api(`orders/${id}/photos`, {
@@ -155,9 +175,7 @@ async function editOrderPhotos(id) {
     } catch (err) {
       error.textContent = err.message;
     } finally {
-      busy = false;
-      drawButtons();
+      editor.setBusy(false);
     }
   };
-  draw();
 }

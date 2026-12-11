@@ -104,6 +104,38 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   assert.match(photoInfo,/Pages:\s+2/);
   await page.locator('#document-close').click();
   console.log('Foto com legenda permanece na OS após reabrir e entra no PDF em duas páginas: OK.');
+  // A OS com fotos nasce em uma única gravação. Uma resposta perdida permite repetir a mesma operação.
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('nav [data-nav="orders"]').click();
+  await page.locator('[data-new="orders"]').click();
+  const newOrderForm=page.locator('#record-form');
+  await newOrderForm.locator('#field-client_id').selectOption(String(client.id));
+  await newOrderForm.locator('#field-equipment_id').selectOption(String(equip.id));
+  await newOrderForm.locator('#field-issue').fill('OS criada com registro fotográfico');
+  await newOrderForm.locator('input[name=camera]').setInputFiles(path.join(root,'hub','logo-oficial.jpg'));
+  await newOrderForm.locator('[data-caption="0"]').fill('Foto anexada antes de salvar');
+  const posts=[];
+  const retryRoute=async route=>{
+   if(route.request().method()!=='POST'){await route.continue();return;}
+   posts.push(route.request().headers()['idempotency-key']);
+   if(posts.length===1){const result=await route.fetch();assert.equal(result.status(),201);await route.abort('failed');}
+   else await route.continue();
+  };
+  await page.route('**/api/orders',retryRoute);
+  await newOrderForm.getByRole('button',{name:'Salvar OS',exact:true}).click();
+  await newOrderForm.getByText('Não foi possível confirmar a gravação.',{exact:false}).waitFor();
+  assert.equal(await newOrderForm.locator('[data-caption="0"]').inputValue(),'Foto anexada antes de salvar');
+  await newOrderForm.getByRole('button',{name:'Salvar OS',exact:true}).click();
+  await page.getByText('OS salva com as fotos.',{exact:true}).waitFor();
+  await page.unroute('**/api/orders',retryRoute);
+  assert.equal(posts.length,2);assert.equal(posts[0],posts[1]);
+  const newOrders=await page.evaluate(async()=>(await api('orders')).filter(order=>order.issue==='OS criada com registro fotográfico'));
+  assert.equal(newOrders.length,1);
+  await page.evaluate(id=>showOS(id),newOrders[0].id);
+  await page.frameLocator('#document-preview-frame').getByText('Foto 1 — Foto anexada antes de salvar',{exact:true}).waitFor();
+  await page.locator('#document-close').click();
+  await page.setViewportSize({width:1440,height:1050});
+  console.log('OS criada com foto e repetida após falha de conexão, sem duplicar: OK.');
   // Retirada: cadastrar cliente sem perder o documento em edição.
   await page.locator('nav [data-nav="withdrawals"]').click();await page.locator('[data-new="withdrawals"]').click();await page.locator('#business-new-client').click();await page.locator('#field-name').fill('Cliente criado na retirada');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#business-form').waitFor();assert.notEqual(await page.locator('#business-client_id').inputValue(),'');await page.locator('[data-row="0"][data-field="name"]').fill('Autoclave');await page.locator('[data-row="0"][data-field="brand"]').fill('Stermax');await page.locator('[data-row="0"][data-field="serial"]').fill('RET-001');await page.locator('[data-row="0"][data-field="issue"]').fill('Avaliação do sistema de aquecimento.');await page.locator('[data-row="0"][data-field="accessories"]').fill('Cabo de alimentação e duas bandejas');await page.getByRole('button',{name:'Salvar e gerar PDF',exact:true}).click();await pdf('02-retirada');
   // Pedido, preventiva e inventário de vendas, com dados reais de formulário.
@@ -122,6 +154,24 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>openBusinessForm('withdrawals'));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:path.join(out,'07-retirada-celular.png'),fullPage:true});await page.locator('#close-modal').click();await page.setViewportSize({width:1440,height:1050});
   // Excluir e restaurar um cadastro pelo mesmo fluxo do usuário.
   const disposable=await api('clients',{name:'Cadastro para testar exclusão'});await page.locator('nav [data-nav="clients"]').click();await page.evaluate(()=>refresh());await page.locator(`[data-delete-kind="clients"][data-delete-id="${disposable.id}"]`).click();await page.locator('#confirm-delete').click();await page.locator('#modal').waitFor({state:'hidden'});assert.equal(await page.locator(`[data-client="${disposable.id}"]`).count(),0);await page.locator('nav [data-nav="trash"]').click();await page.getByRole('cell',{name:'Cadastro para testar exclusão',exact:true}).waitFor();await page.locator('[data-restore]').click();await page.getByText('Cadastro restaurado.',{exact:true}).waitFor();
+  const trashOne=await api('clients',{name:'Apagar definitivamente'});
+  const trashTwo=await api('clients',{name:'Esvaziar lixeira - teste'});
+  for(const item of [trashOne,trashTwo]){
+   await page.evaluate(item=>api('clients/'+item.id,{method:'DELETE',body:{cascade:true},headers:{
+    'Idempotency-Key':crypto.randomUUID(),'If-Match':String(item.version)}}),item);
+  }
+  await page.evaluate(()=>refresh());
+  const trashRow=page.getByRole('row').filter({hasText:'Apagar definitivamente'});
+  await trashRow.getByRole('button',{name:'Excluir definitivamente'}).click();
+  await page.locator('#cancel-purge-trash').click();
+  assert.equal(await trashRow.count(),1);
+  await trashRow.getByRole('button',{name:'Excluir definitivamente'}).click();
+  await page.locator('#purge-trash-form').getByRole('button',{name:'Excluir definitivamente'}).click();
+  await trashRow.waitFor({state:'detached'});
+  await page.locator('#empty-trash').click();
+  await page.locator('#purge-trash-form').getByRole('button',{name:'Esvaziar lixeira'}).click();
+  await page.getByText('Lixeira esvaziada.',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-restore]').count(),0);
   assert.deepEqual(errors,[]);console.log('Documentos, PDF A4, cliente na retirada, exclusão e restauração: OK.');
  }finally{if(browser)await browser.close();if(server.exitCode===null){server.kill();await new Promise(r=>server.once('exit',r));}fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

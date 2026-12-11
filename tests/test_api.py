@@ -29,6 +29,51 @@ class HubTest(unittest.TestCase):
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_create_order_with_photos_is_atomic_and_idempotent(self):
+  import base64
+  client=self.client()
+  image='data:image/jpeg;base64,'+base64.b64encode(b'\xff\xd8\xffphoto\xff\xd9').decode()
+  payload={'client_id':client['id'],'date':'2026-12-11','issue':'Verificação','status':'Aberta',
+           'photos':[{'image':image,'caption':'Equipamento antes da visita'}]}
+  headers={'HTTP_IDEMPOTENCY_KEY':'new-order-with-photos'}
+  bad={**payload,'photos':[{'image':'inválida'}]}
+  self.assertEqual(self.request('POST','orders',bad,self.tech,headers)[0],422)
+  self.assertEqual(self.request('GET','orders',token=self.admin)[1],[])
+  status,order=self.request('POST','orders',payload,self.tech,headers)
+  self.assertEqual(status,201)
+  self.assertEqual(self.request('POST','orders',payload,self.tech,headers),(201,order))
+  self.assertEqual(self.request('POST','orders',{**payload,'issue':'Alterada'},self.tech,headers)[0],409)
+  self.assertEqual(len(self.request('GET','orders',token=self.admin)[1]),1)
+  self.assertEqual(self.request('GET',f"orders/{order['id']}/photos",token=self.admin)[1]['photos'],payload['photos'])
+
+ def test_purge_trash_confirmation_dependencies_and_shared_files(self):
+  import hashlib
+  parent=self.client(); other=self.create('clients',{'name':'Outro cliente'})
+  data={'client_id':parent['id'],'date':'2026-12-11','issue':'Verificação','status':'Aberta'}
+  order=self.create('orders',data)
+  for client in (parent,other):
+   status,result=self.request('POST','documents/upload',b'%PDF-1.4\nshared',self.admin,{
+    'CONTENT_TYPE':'application/pdf','HTTP_X_CLIENT_ID':str(client['id']),'HTTP_X_FILE_NAME':'registro.pdf'})
+   self.assertEqual(status,201)
+   if client==other: shared_id=result['id']
+  _,deleted_order=self.request('DELETE',f"orders/{order['id']}",{'cascade':True},self.admin,{'HTTP_IF_MATCH':'1'})
+  _,deleted_parent=self.request('DELETE',f"clients/{parent['id']}",{'cascade':True},self.admin,{'HTTP_IF_MATCH':'1'})
+  parent_path=f"trash/{deleted_parent['trash_id']}"
+  self.assertEqual(self.request('DELETE',parent_path,{'confirm':True},self.tech)[0],403)
+  self.assertEqual(self.request('DELETE',parent_path,{},self.admin)[0],422)
+  self.assertEqual(self.request('DELETE',parent_path,{'confirm':True},self.admin)[0],409)
+  self.assertEqual(self.request('DELETE','trash',{'confirm':True,'selection':'stale'},self.admin)[0],409)
+  selection=hashlib.sha256(','.join(sorted([deleted_parent['trash_id'],deleted_order['trash_id']])).encode()).hexdigest()
+  self.assertEqual(self.request('DELETE','trash',{'confirm':True,'selection':selection},self.admin),(200,{'items':2,'records':3}))
+  self.assertEqual(self.request('GET','trash',token=self.admin)[1],[])
+  self.assertEqual(self.request('GET',f'documents/{shared_id}',token=self.admin)[0],200)
+  with app.db() as c:
+   self.assertIsNone(c.execute('SELECT id FROM records WHERE id=?',(order['id'],)).fetchone())
+  _,last=self.request('DELETE',f'documents/{shared_id}',{},self.admin)
+  self.assertEqual(self.request('DELETE',f"trash/{last['trash_id']}",{'confirm':True},self.admin)[0],200)
+  self.assertEqual(list((app.DATA/'uploads').iterdir()),[])
+  self.assertEqual(self.request('POST',parent_path+'/restore',token=self.admin)[0],404)
+
  def test_order_photos_permissions_revision_and_restore(self):
   import base64
   client=self.client()

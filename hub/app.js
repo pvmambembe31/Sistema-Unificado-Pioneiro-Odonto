@@ -145,20 +145,84 @@ function form(kind,r={},options={}){
   else input=`<input ${attrs} type="${type==='money'?'number':type}" ${type==='money'?'min="0.01" step="0.01"':''} ${type==='number'?'step="1"':''} value="${esc(type==='money'?(value?Number(value)/100:''):value)}">`;
   return `<div class="${type==='textarea'?'full':''}"><label for="field-${key}">${label}${required?' *':''}</label>${input}</div>`;
  }).join('');
- dialog(r.id?'Editar registro':'Adicionar registro',`<form id="record-form"><div class="form-grid">${fields}</div><p class="error" id="form-error"></p><div class="actions"><button class="primary">Salvar registro</button>${kind==='orders'?'<button value="photos">Salvar e anexar fotos</button>':''}</div></form>`);
+ const newOrder=kind==='orders'&&!r.id;
+ const photos=options.photos||[];
+ dialog(newOrder?'Nova ordem de serviço':r.id?'Editar registro':'Adicionar registro',
+  `<form id="record-form"><div class="form-grid">${fields}</div>
+  ${newOrder?`<section class="order-photo-fields order-photos-inline"><h3>Fotos da OS <small>opcional</small></h3>${orderPhotoFields()}</section>`:''}
+  <p class="error" id="form-error"></p><div class="actions"><button type="submit" class="primary">${newOrder?'Salvar OS':'Salvar registro'}</button></div></form>`);
+ const panel=$('#record-form'),submit=panel.querySelector('[type=submit]'),error=$('#form-error');
+ const photoEditor=newOrder?mountOrderPhotoFields(panel.querySelector('.order-photo-fields'),photos,{
+  onBusy:value=>{submit.disabled=value;}
+ }):null;
+ const readFields=()=>{
+  const values=new FormData(panel);
+  return Object.fromEntries(FIELDS[kind].map(([field])=>[field,values.get(field)??'']));
+ };
  if(kind==='orders'){
   const filterEquipment=()=>{const s=$('#field-equipment_id');for(const o of s.options)o.hidden=!!o.value&&o.dataset.clientId!==$('#field-client_id').value;if(s.selectedOptions[0]?.hidden)s.value='';};$('#field-client_id').onchange=filterEquipment;filterEquipment();
  }
  if($('#field-client_id')&&can('clients',true)){
   const add=document.createElement('button');add.type='button';add.className='text-button inline-new-client';add.textContent='Cadastrar novo cliente';$('#field-client_id').after(add);
-  add.onclick=()=>{const draft={...r,...Object.fromEntries(new FormData($('#record-form')))};$('#modal').close();form('clients',{}, {onSaved:saved=>form(kind,{...draft,client_id:saved.id},options)});};
+  add.onclick=()=>{
+   if(submitting||photoEditor?.busy)return;
+   const draft={...r,...readFields()};
+   $('#modal').close();
+   form('clients',{}, {onSaved:saved=>form(kind,{...draft,client_id:saved.id},{...options,photos,creationKey:key})});
+  };
  }
- let key=crypto.randomUUID(),lastPayload='';
- $('#record-form').onsubmit=async e=>{
-  e.preventDefault();const btn=e.submitter;btn.disabled=true;
-  try{const body=Object.fromEntries(new FormData(e.target));if(kind==='orders'&&body.equipment_id){const eq=data.equipment?.find(x=>x.id===Number(body.equipment_id));if(eq)for(const [key,value] of Object.entries({equipment_name:eq.name,brand:eq.brand,model:eq.model,serial:eq.serial,unit:eq.unit,room:eq.room}))if(!body[key])body[key]=value||'';}if('amount_cents'in body)body.amount_cents=Math.round(Number(body.amount_cents)*100);const payload=JSON.stringify(body);if(lastPayload&&lastPayload!==payload)key=crypto.randomUUID();lastPayload=payload;
-   const saved=await api(kind+(r.id?'/'+r.id:''),{method:r.id?'PUT':'POST',body,headers:{'Idempotency-Key':key,...(r.id?{'If-Match':String(r.version)}:{})}});$('#modal').close();await refresh();toast('Registro salvo.');if(options.onSaved)options.onSaved(saved);if(kind==='orders'&&btn.value==='photos')await guard(()=>editOrderPhotos(saved.id))();
-  }catch(err){$('#form-error').textContent=err.message;}finally{btn.disabled=false;}
+ let key=options.creationKey||crypto.randomUUID(),lastPayload='',submitting=false;
+ panel.onsubmit=async event=>{
+  event.preventDefault();
+  if(submitting||photoEditor?.busy)return;
+  submitting=submit.disabled=true;
+  photoEditor?.setBusy(true);
+  error.textContent='';
+  const modal=$('#modal'),close=$('#close-modal');
+  const preventClose=event=>event.preventDefault();
+  close.disabled=true;
+  modal.addEventListener('cancel',preventClose);
+  let saved;
+  try{
+   const body=readFields();
+   if(kind==='orders'&&body.equipment_id){
+    const eq=data.equipment?.find(x=>x.id===Number(body.equipment_id));
+    if(eq)for(const [field,value] of Object.entries({equipment_name:eq.name,brand:eq.brand,model:eq.model,serial:eq.serial,unit:eq.unit,room:eq.room}))if(!body[field])body[field]=value||'';
+   }
+   if('amount_cents'in body)body.amount_cents=Math.round(Number(body.amount_cents)*100);
+   if(newOrder&&photos.length)body.photos=photos;
+   const payload=JSON.stringify(body);
+   if(!newOrder&&lastPayload&&lastPayload!==payload)key=crypto.randomUUID();
+   lastPayload=payload;
+   saved=await api(kind+(r.id?'/'+r.id:''),{
+    method:r.id?'PUT':'POST',body,headers:{'Idempotency-Key':key,...(r.id?{'If-Match':String(r.version)}:{})},
+    ...(newOrder&&AbortSignal.timeout?{signal:AbortSignal.timeout(45000)}:{})
+   });
+  }catch(err){
+   if(newOrder&&photos.length&&err.status===422&&err.message==='Campos não reconhecidos.'){
+    error.textContent='Atualize o HUB no Debian para salvar a OS com as fotos no mesmo formulário.';
+   }else if(newOrder&&!err.status){
+    error.textContent='Não foi possível confirmar a gravação. Toque em Salvar OS novamente para tentar com os mesmos dados.';
+   }else if(newOrder&&err.status===409&&err.message.startsWith('Identificador reutilizado')){
+    error.textContent='Este envio já foi usado para salvar uma OS. Confira a lista antes de criar outra.';
+   }else error.textContent=err.message;
+  }finally{
+   modal.removeEventListener('cancel',preventClose);
+   close.disabled=false;
+   if(!saved){
+    submitting=submit.disabled=false;
+    photoEditor?.setBusy(false);
+   }
+  }
+  if(!saved)return;
+  modal.close();
+  try{
+   await refresh();
+   toast(newOrder?(photos.length?'OS salva com as fotos.':'OS salva.'):'Registro salvo.');
+   if(options.onSaved)options.onSaved(saved);
+  }catch{
+   toast(newOrder?`${num(saved)} salva. Atualize a lista para ver a ordem.`:'Registro salvo. Atualize a lista para ver a alteração.');
+  }
  };
 }
 function showOS(id){return printServiceOrder(data.orders.find(x=>x.id===id));}

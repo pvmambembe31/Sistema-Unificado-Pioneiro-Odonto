@@ -62,6 +62,7 @@ def init():
   CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,client_id INTEGER NOT NULL REFERENCES records(id),name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,category TEXT NOT NULL,hash TEXT NOT NULL,path TEXT NOT NULL,created TEXT NOT NULL,author INTEGER NOT NULL REFERENCES users(id),UNIQUE(client_id,hash));
   CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,user_id INTEGER NOT NULL,action TEXT NOT NULL,kind TEXT NOT NULL,record_id INTEGER);
   CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,count INTEGER NOT NULL,until REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS pending_upload_cleanup(path TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS order_photos (
    order_id INTEGER PRIMARY KEY REFERENCES records(id), photos TEXT NOT NULL
   );
@@ -229,6 +230,67 @@ def restore_trash(c,u,tid):
  check_balances(c);c.execute('UPDATE trash SET restored_at=? WHERE id=?',(now(),tid));audit(c,u,'restore',entry['kind'],entry['record_id'])
  return {'ok':True,'restored':trash_counts(plan)}
 
+def purge_trash(c,u,tid,confirmation):
+ if u['role']!='admin':raise APIError(403,'A exclusão definitiva é restrita aos administradores.')
+ if confirmation.get('confirm') is not True:raise APIError(422,'Confirme a exclusão definitiva.')
+ if tid:
+  entries=list(c.execute('SELECT * FROM trash WHERE id=? AND restored_at IS NULL',(tid,)))
+  if not entries:raise APIError(404,'Item da lixeira não encontrado.')
+ else:
+  entries=list(c.execute('SELECT * FROM trash WHERE restored_at IS NULL ORDER BY id'))
+  digest=hashlib.sha256(','.join(entry['id'] for entry in entries).encode()).hexdigest()
+  if confirmation.get('selection')!=digest:
+   raise APIError(409,'A lixeira mudou. Atualize a lista e confirme novamente.')
+
+ records,documents={},{}
+ for entry in entries:
+  for table,row in json.loads(entry['payload']):
+   destination=records if table=='records' else documents
+   destination[row['id']]=(row,entry['deleted_at'])
+
+ # Uma exclusão individual não pode deixar outro cadastro sem o pai necessário à restauração.
+ if records:
+  for row in c.execute('SELECT id,data FROM records'):
+   if row['id'] in records:continue
+   data=json.loads(row['data'])
+   if any(data.get(key) in records for key in ('client_id','equipment_id','stock_id','order_id')):
+    raise APIError(409,'Há registros vinculados em outro item da lixeira. Exclua os itens dependentes primeiro ou use Esvaziar lixeira.')
+  for row in c.execute('SELECT id,client_id FROM documents'):
+   if row['client_id'] in records and row['id'] not in documents:
+    raise APIError(409,'Há anexos vinculados em outro item da lixeira. Exclua os anexos primeiro ou use Esvaziar lixeira.')
+
+ for rid,(row,stamp) in documents.items():
+  deleted=c.execute('DELETE FROM documents WHERE id=? AND deleted_at=?',(rid,stamp))
+  if deleted.rowcount!=1:raise APIError(409,'A lixeira mudou. Atualize a lista e confirme novamente.')
+  c.execute('INSERT OR IGNORE INTO pending_upload_cleanup(path) VALUES (?)',(row['path'],))
+ for rid,(row,stamp) in records.items():
+  if row['kind']=='orders':c.execute('DELETE FROM order_photos WHERE order_id=?',(rid,))
+  c.execute('DELETE FROM document_signatures WHERE kind=? AND record_id=?',(row['kind'],rid))
+  if row['kind']=='clients':c.execute("DELETE FROM document_signatures WHERE kind='inventory' AND record_id=?",(rid,))
+  if row['kind']=='employees':c.execute('UPDATE users SET employee_id=NULL WHERE employee_id=?',(rid,))
+  deleted=c.execute('DELETE FROM records WHERE id=? AND deleted_at=?',(rid,stamp))
+  if deleted.rowcount!=1:raise APIError(409,'A lixeira mudou. Atualize a lista e confirme novamente.')
+
+ for entry in entries:
+  c.execute('DELETE FROM trash WHERE id=?',(entry['id'],))
+  audit(c,u,'purge',entry['kind'],entry['record_id'])
+ if records or documents:
+  history=list(c.execute('SELECT id,payload FROM trash WHERE restored_at IS NOT NULL'))
+  for entry in history:
+   if any(row['id'] in (records if table=='records' else documents) for table,row in json.loads(entry['payload'])):
+    c.execute('DELETE FROM trash WHERE id=?',(entry['id'],))
+ return {'items':len(entries),'records':len(records)+len(documents)}
+
+def clean_purged_uploads(c):
+ c.execute('BEGIN IMMEDIATE')
+ paths=list(c.execute('SELECT path FROM pending_upload_cleanup'))
+ for row in paths:
+  name=row['path']
+  if re.fullmatch(r'[a-f0-9]{64}\.(pdf|jpg|png|webp)',name) and not c.execute('SELECT 1 FROM documents WHERE path=?',(name,)).fetchone():
+   try:(DATA/'uploads'/name).unlink(missing_ok=True)
+   except OSError:continue
+  c.execute('DELETE FROM pending_upload_cleanup WHERE path=?',(name,))
+
 ORDER_PHOTO_ROUTE = re.compile(r'/api/orders/([0-9]+)/photos')
 MAX_ORDER_PHOTOS = 8
 MAX_ORDER_PHOTO_LENGTH = 205000
@@ -336,11 +398,12 @@ def app(environ,start_response):
    if not target.is_relative_to(ROOT/'hub') or not target.is_file(): raise APIError(404,'Página não encontrada.')
    return send(200,target.read_bytes(),mimetypes.guess_type(str(target))[0] or 'application/octet-stream', [('Content-Security-Policy',"default-src 'self'; connect-src 'self' https:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' about:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")])
   photo_route=ORDER_PHOTO_ROUTE.fullmatch(path)
+  new_order=path=='/api/orders' and method=='POST'
   try: size=int(environ.get('CONTENT_LENGTH') or 0)
   except ValueError: raise APIError(400,'Tamanho inválido.')
   if size>15*1024*1024: raise APIError(413,'Arquivo excede 15 MB.')
   raw=environ['wsgi.input'].read(size) if method in ('POST','PUT','DELETE') else b''
-  if path!='/api/documents/upload' and size>(1700000 if photo_route else 512000 if any('/'+kind in path for kind in FORM_KINDS) else 65536): raise APIError(413,'Formulário muito grande.')
+  if path!='/api/documents/upload' and size>(1720000 if (photo_route or new_order) else 512000 if any('/'+kind in path for kind in FORM_KINDS) else 65536): raise APIError(413,'Formulário muito grande.')
   body={}
   if raw and path!='/api/documents/upload':
    try: body=json.loads(raw)
@@ -416,6 +479,15 @@ def app(environ,start_response):
    if signature_route and method in ('GET','POST'):
     kind,rid,edition=signature_route.groups()
     return send(200,document_signatures(c,u,method,kind,int(rid),edition,body,environ.get('HTTP_IF_MATCH','')))
+   purge_route=re.fullmatch(r'/api/trash(?:/([a-f0-9]{32}))?',path)
+   if purge_route and method=='DELETE':
+    tid=purge_route.group(1)
+    fingerprint=hashlib.sha256((method+path).encode()+raw).hexdigest()
+    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),fingerprint,lambda:purge_trash(c,u,tid,body))
+    c.commit()
+    try:clean_purged_uploads(c)
+    except sqlite3.OperationalError:c.rollback()
+    return send(200,result)
    if path=='/api/trash' and method=='GET':
     if u['role']!='admin':raise APIError(403,'A lixeira é restrita aos administradores.')
     return send(200,[{**{k:r[k] for k in ('id','kind','record_id','label','deleted_at')},'counts':trash_counts(json.loads(r['payload']))} for r in c.execute('SELECT id,kind,record_id,label,payload,deleted_at FROM trash WHERE restored_at IS NULL ORDER BY deleted_at DESC')])
@@ -477,7 +549,9 @@ def app(environ,start_response):
      duplicate=c.execute('SELECT id,deleted_at FROM documents WHERE client_id=? AND hash=?',(client,digest)).fetchone()
      if duplicate: raise APIError(409,'Este arquivo está na lixeira. Um administrador pode restaurá-lo.' if duplicate['deleted_at'] else 'Este arquivo já está salvo para este cliente.')
      (DATA/'uploads'/filename).write_bytes(raw)
-     rid=c.execute('INSERT INTO documents(client_id,name,mime,size,category,hash,path,created,author) VALUES(?,?,?,?,?,?,?,?,?)',(client,name,mime,len(raw),category,digest,filename,now(),u['id'])).lastrowid
+     # O maior ID do histórico evita reutilizar um endereço de anexo excluído.
+     rid=c.execute("SELECT max(COALESCE((SELECT MAX(id) FROM documents),0),COALESCE((SELECT MAX(record_id) FROM audit WHERE kind='documents' AND action='upload'),0))+1").fetchone()[0]
+     c.execute('INSERT INTO documents(id,client_id,name,mime,size,category,hash,path,created,author) VALUES(?,?,?,?,?,?,?,?,?,?)',(rid,client,name,mime,len(raw),category,digest,filename,now(),u['id']))
      audit(c,u,'upload','documents',rid);return {'id':rid}
     result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),fingerprint,upload);return send(201,result)
    if path=='/api/documents' and method=='GET':
@@ -487,7 +561,9 @@ def app(environ,start_response):
     require(u,'documents');r=c.execute('SELECT * FROM documents WHERE id=? AND deleted_at IS NULL',(int(path.rsplit('/',1)[1]),)).fetchone()
     if not r: raise APIError(404,'Arquivo não encontrado.')
     if r['category']=='fiscal': require(u,'finance')
-    return send(200,(DATA/'uploads'/r['path']).read_bytes(),r['mime'],[('Content-Disposition','attachment; filename="documento'+Path(r['path']).suffix+'"')])
+    try:contents=(DATA/'uploads'/r['path']).read_bytes()
+    except FileNotFoundError:raise APIError(404,'Arquivo não encontrado.')
+    return send(200,contents,r['mime'],[('Content-Disposition','attachment; filename="documento'+Path(r['path']).suffix+'"')])
    parts=path.strip('/').split('/');kind=parts[1] if len(parts)>1 else ''
    if kind not in FIELDS or len(parts)>3: raise APIError(404,'Rota não encontrada.')
    require(u,'stock' if kind=='movements' else kind,method in ('POST','PUT','DELETE'))
@@ -505,7 +581,9 @@ def app(environ,start_response):
    if kind=='movements' and method=='PUT': raise APIError(422,'Movimentações são imutáveis; registre uma compensação.')
    fingerprint=hashlib.sha256((method+path).encode()+raw+environ.get('HTTP_IF_MATCH','').encode()).hexdigest()
    def save():
-    d=validate(c,kind,body)
+    photos=validate_order_photos(body) if new_order and 'photos' in body else []
+    fields={k:v for k,v in body.items() if k!='photos'} if new_order else body
+    d=validate(c,kind,fields)
     if kind=='movements':
      balance=sum(json.loads(m['data'])['quantity'] for m in c.execute("SELECT data FROM records WHERE kind='movements' AND deleted_at IS NULL") if json.loads(m['data'])['stock_id']==d['stock_id'])
      if balance+d['quantity']<0: raise APIError(409,'Estoque insuficiente.')
@@ -515,6 +593,8 @@ def app(environ,start_response):
      c.execute('UPDATE records SET data=?,version=version+1,updated=?,dedupe=? WHERE id=?',(json.dumps(d),now(),dedupe_key(kind,d),rid));new_id=rid
     else:
      new_id=c.execute('INSERT INTO records(kind,data,created,updated,author,dedupe) VALUES(?,?,?,?,?,?)',(kind,json.dumps(d),now(),now(),u['id'],dedupe_key(kind,d))).lastrowid
+    if photos:
+     c.execute('INSERT INTO order_photos (order_id,photos) VALUES (?,?)',(new_id,json.dumps(photos,ensure_ascii=False)))
     audit(c,u,'update' if rid else 'create',kind,new_id);return get_record(c,new_id,kind)
    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),fingerprint,save);return send(200 if rid else 201,result)
  except APIError as e: return send(e.status,{'error':e.message})
@@ -536,7 +616,9 @@ if __name__=='__main__':
  elif args.command=='backup':
   import tarfile
   stamp=dt.datetime.now().strftime('%Y%m%d-%H%M%S');backup_db=DATA/f'backup-{stamp}.sqlite3'
-  with db() as source, sqlite3.connect(backup_db) as target: source.backup(target)
+  with db() as source:
+   clean_purged_uploads(source);source.commit()
+   with sqlite3.connect(backup_db) as target:source.backup(target)
   archive=DATA/f'backup-{stamp}.tar.gz'
   with tarfile.open(archive,'w:gz') as tar: tar.add(backup_db,arcname='hub.sqlite3');tar.add(DATA/'uploads',arcname='uploads')
   backup_db.unlink();print(archive)

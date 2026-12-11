@@ -93,8 +93,87 @@ async function requestDeletion(kind,id){
  dialog('Excluir cadastro',`<div class="delete-confirmation"><h3>${esc(preview.label||labels[kind]||'Documento')} · #${id}</h3><p>O cadastro será removido das listas e enviado à lixeira. Um administrador poderá restaurá-lo.</p><div class="delete-summary">${Object.entries(preview.counts).map(([k,n])=>`<span>${n} ${esc(labels[k]||'documentos')}</span>`).join('')}</div>${preview.cascade?`<label class="check"><input id="confirm-linked-delete" type="checkbox" required><span>Também enviar os ${count-1} registros vinculados à lixeira.</span></label>`:''}<p id="delete-error" class="error"></p><div class="actions"><button id="cancel-delete">Cancelar</button><button id="confirm-delete" class="danger-button">Excluir cadastro</button></div></div>`);
  $('#cancel-delete').onclick=()=>$('#modal').close();const requestKey=crypto.randomUUID();$('#confirm-delete').onclick=async()=>{if(preview.cascade&&!$('#confirm-linked-delete').checked){$('#delete-error').textContent='Confirme os registros vinculados antes de continuar.';return;}const b=$('#confirm-delete');b.disabled=true;try{await api(kind+'/'+id,{method:'DELETE',body:{cascade:preview.cascade},headers:{'Idempotency-Key':requestKey,...(preview.version?{'If-Match':String(preview.version)}:{})}});$('#modal').close();if(kind==='clients'&&clientId===id){clientId=null;view='clients';}await refresh();toast('Cadastro enviado à lixeira.');}catch(err){$('#delete-error').textContent=err.message;}finally{b.disabled=false;}};
 }
-function trashPage(){return '<section class="card"><div class="section-heading"><div><span class="eyebrow">Exclusão com recuperação</span><h2>Lixeira</h2><p class="muted">Cadastros excluídos saem da operação. Restaurar recupera também os vínculos enviados juntos.</p></div></div><div id="trash-list" class="empty">Carregando itens…</div></section>';}
-async function loadTrash(){const rows=await api('trash');$('#trash-list').classList.remove('empty');$('#trash-list').innerHTML=table(['Cadastro','Tipo','Excluído em','Registros',''],rows.map(r=>[esc(r.label),esc(labels[r.kind]||r.kind),new Date(r.deleted_at).toLocaleString('pt-BR'),Object.values(r.counts).reduce((a,n)=>a+n,0),`<button data-restore="${r.id}">Restaurar</button>`]));document.querySelectorAll('[data-restore]').forEach(b=>b.onclick=guard(async()=>{b.disabled=true;try{await api('trash/'+b.dataset.restore+'/restore',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()}});await refresh();toast('Cadastro restaurado.');}finally{b.disabled=false;}}));}
+function trashPage(){
+ return `<section class="card"><div class="section-heading"><div><h2>Lixeira</h2>
+  <p class="muted">Restaure um item ou exclua de vez o cadastro e os registros que foram enviados junto com ele.</p></div>
+  <button type="button" id="empty-trash" class="danger-text" disabled>Esvaziar lixeira</button></div>
+  <div id="trash-list" class="empty">Carregando itens.</div></section>`;
+}
+
+function trashLabel(row){
+ return row.kind==='orders'?num({id:row.record_id}):row.label;
+}
+
+function confirmTrashPurge(rows, all=false){
+ const title=all?'Esvaziar lixeira':'Excluir definitivamente';
+ const total=rows.reduce((sum,row)=>sum+Object.values(row.counts).reduce((a,n)=>a+n,0),0);
+ dialog(title,`<form id="purge-trash-form"><p>${all?`Apagar os ${rows.length} itens da lixeira?`:`Apagar <strong>${esc(trashLabel(rows[0]))}</strong>?`}</p>
+  <p>${total===1?'O registro será apagado':`Os ${total} registros serão apagados`} do HUB. Depois desta confirmação, não será possível restaurar pela lixeira.</p>
+  <p class="error" role="alert"></p><div class="actions"><button type="button" id="cancel-purge-trash">Cancelar</button>
+  <button type="submit" class="danger-button">${title}</button></div></form>`);
+ const form=$('#purge-trash-form'),modal=$('#modal');
+ $('#cancel-purge-trash').onclick=()=>modal.close();
+ const requestKey=crypto.randomUUID();
+ let busy=false;
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(busy)return;
+  busy=true;
+  const submit=event.submitter,cancel=$('#cancel-purge-trash'),close=$('#close-modal');
+  submit.disabled=cancel.disabled=close.disabled=true;
+  const preventClose=event=>event.preventDefault();
+  modal.addEventListener('cancel',preventClose);
+  const error=form.querySelector('.error');
+  error.textContent='';
+  let completed=false;
+  try{
+   const body={confirm:true};
+   if(all){
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(rows.map(row=>row.id).sort().join(',')));
+    body.selection=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+   }
+   await api(all?'trash':'trash/'+rows[0].id,{method:'DELETE',body,headers:{'Idempotency-Key':requestKey}});
+   completed=true;
+  }catch(err){
+   error.textContent=err.status===404?'Atualize a lixeira ou aplique a atualização do HUB no Debian.':err.message;
+  }finally{
+   busy=submit.disabled=cancel.disabled=close.disabled=false;
+   modal.removeEventListener('cancel',preventClose);
+  }
+  if(completed){
+   modal.close();
+   await guard(loadTrash)();
+   toast(all?'Lixeira esvaziada.':'Item excluído definitivamente.');
+  }
+ };
+}
+
+async function loadTrash(){
+ const list=$('#trash-list'),empty=$('#empty-trash');
+ if(!list)return;
+ const rows=await api('trash');
+ if(!list.isConnected)return;
+ list.classList.remove('empty');
+ list.innerHTML=table(['Cadastro','Tipo','Excluído em','Registros','Ações'],rows.map(row=>[
+  esc(trashLabel(row)),esc(labels[row.kind]||row.kind),new Date(row.deleted_at).toLocaleString('pt-BR'),
+  Object.values(row.counts).reduce((a,n)=>a+n,0),
+  `<div class="row-actions"><button data-restore="${row.id}">Restaurar</button>
+  <button class="danger-text" data-purge="${row.id}">Excluir definitivamente</button></div>`
+ ]));
+ empty.disabled=!rows.length;
+ empty.onclick=()=>confirmTrashPurge(rows,true);
+ list.querySelectorAll('[data-purge]').forEach(button=>{
+  button.onclick=()=>confirmTrashPurge([rows.find(row=>row.id===button.dataset.purge)]);
+ });
+ list.querySelectorAll('[data-restore]').forEach(button=>button.onclick=guard(async()=>{
+  button.disabled=true;
+  try{
+   await api('trash/'+button.dataset.restore+'/restore',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()}});
+   await refresh();
+   toast('Cadastro restaurado.');
+  }finally{button.disabled=false;}
+ }));
+}
 function bindBusinessActions(){
  document.querySelectorAll('[data-business-edit]').forEach(b=>b.onclick=()=>openBusinessForm(b.dataset.businessEdit,data[b.dataset.businessEdit].find(r=>r.id===Number(b.dataset.id))));
  document.querySelectorAll('[data-business-print]').forEach(b=>b.onclick=guard(()=>showBusinessDocument(b.dataset.businessPrint,data[b.dataset.businessPrint].find(r=>r.id===Number(b.dataset.id)))));
