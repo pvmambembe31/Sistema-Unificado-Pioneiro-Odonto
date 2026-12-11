@@ -29,6 +29,29 @@ class HubTest(unittest.TestCase):
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_order_photos_permissions_revision_and_restore(self):
+  import base64
+  client=self.client()
+  data={'client_id':client['id'],'date':'2026-12-11','issue':'Revisão','status':'Aberta'}
+  order=self.create('orders',data)
+  path=f"orders/{order['id']}/photos"
+  image='data:image/jpeg;base64,'+base64.b64encode(b'\xff\xd8\xffphoto\xff\xd9').decode()
+  photos=[{'image':image,'caption':'Conector esquerdo sem dano aparente'}]
+  self.assertEqual(self.request('GET',path)[0],401)
+  self.assertEqual(self.request('PUT',path,{'photos':photos},self.finance,{'HTTP_IF_MATCH':'1'})[0],403)
+  self.assertEqual(self.request('PUT',path,{'photos':[{'image':'data:text/html;base64,YQ=='}]},self.tech,{'HTTP_IF_MATCH':'1'})[0],422)
+  headers={'HTTP_IF_MATCH':'1','HTTP_IDEMPOTENCY_KEY':'photos-save'}
+  self.assertEqual(self.request('PUT',path,{'photos':photos},self.tech,headers),(200,{'version':2}))
+  self.assertEqual(self.request('PUT',path,{'photos':photos},self.tech,headers),(200,{'version':2}))
+  self.assertEqual(self.request('PUT',path,{'photos':[]},self.tech,{'HTTP_IF_MATCH':'1'})[0],409)
+  self.assertEqual(self.request('GET',path,token=self.finance)[1]['photos'],photos)
+  self.assertNotIn('photos',self.request('GET','orders',token=self.admin)[1][0])
+  self.assertEqual(self.request('PUT',f"orders/{order['id']}",{**data,'issue':'Avaliação'},self.tech,{'HTTP_IF_MATCH':'2'})[0],200)
+  status,trashed=self.request('DELETE',f"orders/{order['id']}",{},self.admin,{'HTTP_IF_MATCH':'3'})
+  self.assertEqual(status,200)
+  self.assertEqual(self.request('GET',path,token=self.admin)[0],422)
+  self.assertEqual(self.request('POST',f"trash/{trashed['trash_id']}/restore",token=self.admin)[0],200)
+  self.assertEqual(self.request('GET',path,token=self.admin)[1]['photos'],photos)
  def test_signatures_require_access_and_guard_document_revision(self):
   import base64
   client=self.client()

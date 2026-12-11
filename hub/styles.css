@@ -32,3 +32,15 @@ aside{overflow-y:auto}.row-actions{display:flex;gap:6px;flex-wrap:wrap}.danger-t
 .signature-drawing .signature-name,.signature-drawing .signature-role,.signature-drawing .error{display:none}
 .signature-drawing canvas{width:min(100%,107dvh);margin-inline:auto}
 .signature-drawing .signature-ok{min-width:100px}
+
+.order-photo-pickers{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.order-photo-pickers input[hidden]{display:none}
+.order-photo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:14px 0}
+.order-photo-card{min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px}
+.order-photo-card label{margin:8px 0}
+.order-photo-card input{margin-top:5px}
+.order-photo-card p,.order-photo-lightbox p{overflow-wrap:anywhere}
+.order-photo-image{display:block;width:100%;padding:0;overflow:hidden;border-radius:6px;background:#f0f3f7}
+.order-photo-image img{display:block;width:100%;height:140px;object-fit:contain}
+.order-photo-lightbox{width:min(840px,calc(100% - 24px))}
+.order-photo-lightbox img{display:block;margin:12px auto 0;max-width:100%;max-height:65dvh;object-fit:contain}

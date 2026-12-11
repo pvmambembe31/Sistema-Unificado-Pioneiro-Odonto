@@ -62,6 +62,9 @@ def init():
   CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,client_id INTEGER NOT NULL REFERENCES records(id),name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,category TEXT NOT NULL,hash TEXT NOT NULL,path TEXT NOT NULL,created TEXT NOT NULL,author INTEGER NOT NULL REFERENCES users(id),UNIQUE(client_id,hash));
   CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT NOT NULL,user_id INTEGER NOT NULL,action TEXT NOT NULL,kind TEXT NOT NULL,record_id INTEGER);
   CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,count INTEGER NOT NULL,until REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS order_photos (
+   order_id INTEGER PRIMARY KEY REFERENCES records(id), photos TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS document_signatures (
    kind TEXT NOT NULL, record_id INTEGER NOT NULL, edition TEXT NOT NULL,
    slot INTEGER NOT NULL, signer TEXT NOT NULL, image TEXT NOT NULL,
@@ -226,6 +229,44 @@ def restore_trash(c,u,tid):
  check_balances(c);c.execute('UPDATE trash SET restored_at=? WHERE id=?',(now(),tid));audit(c,u,'restore',entry['kind'],entry['record_id'])
  return {'ok':True,'restored':trash_counts(plan)}
 
+ORDER_PHOTO_ROUTE = re.compile(r'/api/orders/([0-9]+)/photos')
+MAX_ORDER_PHOTOS = 8
+MAX_ORDER_PHOTO_LENGTH = 205000
+
+def validate_order_photos(body):
+ photos=body.get('photos')
+ if not isinstance(photos,list) or len(photos)>MAX_ORDER_PHOTOS:
+  raise APIError(422,'Anexe até 8 fotos por ordem de serviço.')
+ result=[]
+ for photo in photos:
+  if not isinstance(photo,dict):raise APIError(422,'Foto inválida.')
+  image,caption=photo.get('image'),photo.get('caption','')
+  prefix='data:image/jpeg;base64,'
+  if (not isinstance(image,str) or len(image)>MAX_ORDER_PHOTO_LENGTH or not image.startswith(prefix)
+      or not isinstance(caption,str) or len(caption.strip())>240):
+   raise APIError(422,'A foto ou a legenda excede o formato permitido.')
+  try:raw=base64.b64decode(image[len(prefix):],validate=True)
+  except ValueError:raise APIError(422,'Imagem inválida.')
+  if not raw.startswith(b'\xff\xd8\xff') or not raw.endswith(b'\xff\xd9'):
+   raise APIError(422,'Imagem inválida.')
+  result.append({'image':image,'caption':caption.strip()})
+ return result
+
+def order_photo_bundle(c,rid):
+ row=c.execute("SELECT r.*,p.photos FROM records r LEFT JOIN order_photos p ON p.order_id=r.id WHERE r.kind='orders' AND r.id=? AND r.deleted_at IS NULL",(rid,)).fetchone()
+ if not row:raise APIError(422,'Ordem de serviço não encontrada.')
+ return {'order':record(row),'photos':json.loads(row['photos']) if row['photos'] else []}
+
+def save_order_photos(c,u,rid,version,photos):
+ bundle=order_photo_bundle(c,rid)
+ if version!=str(bundle['order']['version']):
+  raise APIError(409,'A OS mudou. Reabra as fotos para ver a versão atual antes de salvar.')
+ if photos!=bundle['photos']:
+  c.execute('INSERT INTO order_photos (order_id,photos) VALUES (?,?) ON CONFLICT(order_id) DO UPDATE SET photos=excluded.photos',(rid,json.dumps(photos,ensure_ascii=False)))
+  c.execute('UPDATE records SET version=version+1,updated=? WHERE id=?',(now(),rid))
+  audit(c,u,'photos','orders',rid)
+ return {'version':get_record(c,rid,'orders')['version']}
+
 def document_signatures(c,u,method,kind,rid,edition,body,version):
  if kind not in FORM_KINDS | {'orders','inventory'} or not re.fullmatch('[a-f0-9]{64}',edition):
   raise APIError(404,'Documento não encontrado.')
@@ -294,11 +335,12 @@ def app(environ,start_response):
    target=(ROOT/'hub'/('index.html' if path=='/' else path.lstrip('/'))).resolve()
    if not target.is_relative_to(ROOT/'hub') or not target.is_file(): raise APIError(404,'Página não encontrada.')
    return send(200,target.read_bytes(),mimetypes.guess_type(str(target))[0] or 'application/octet-stream', [('Content-Security-Policy',"default-src 'self'; connect-src 'self' https:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' about:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")])
+  photo_route=ORDER_PHOTO_ROUTE.fullmatch(path)
   try: size=int(environ.get('CONTENT_LENGTH') or 0)
   except ValueError: raise APIError(400,'Tamanho inválido.')
   if size>15*1024*1024: raise APIError(413,'Arquivo excede 15 MB.')
   raw=environ['wsgi.input'].read(size) if method in ('POST','PUT','DELETE') else b''
-  if path!='/api/documents/upload' and size>(512000 if any('/'+kind in path for kind in FORM_KINDS) else 65536): raise APIError(413,'Formulário muito grande.')
+  if path!='/api/documents/upload' and size>(1700000 if photo_route else 512000 if any('/'+kind in path for kind in FORM_KINDS) else 65536): raise APIError(413,'Formulário muito grande.')
   body={}
   if raw and path!='/api/documents/upload':
    try: body=json.loads(raw)
@@ -362,6 +404,14 @@ def app(environ,start_response):
      if not 8<=len(str(body['password']))<=128: raise APIError(422,'Senha deve ter entre 8 e 128 caracteres.')
      c.execute('UPDATE users SET password=? WHERE id=?',(password_hash(body['password']),rid))
     c.execute('DELETE FROM sessions WHERE user_id=?',(rid,));audit(c,u,'update','users',rid);return send(200,{'ok':True})
+   if photo_route and method in ('GET','PUT'):
+    rid=int(photo_route.group(1));require(u,'orders',method=='PUT');require(u,'clients')
+    if method=='GET':return send(200,order_photo_bundle(c,rid))
+    photos=validate_order_photos(body)
+    version=environ.get('HTTP_IF_MATCH','')
+    fingerprint=hashlib.sha256((method+path+version).encode()+raw).hexdigest()
+    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),fingerprint,lambda:save_order_photos(c,u,rid,version,photos))
+    return send(200,result)
    signature_route=re.fullmatch(r'/api/signatures/([a-z_]+)/([0-9]+)/([a-f0-9]{64})',path)
    if signature_route and method in ('GET','POST'):
     kind,rid,edition=signature_route.groups()

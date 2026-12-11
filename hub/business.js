@@ -60,7 +60,29 @@ async function showBusinessDocument(kind,r){
  base.signatures=roles[kind];
  await PioneiroDocuments.open(base,{kind,id:r.id,version:r.version,write:can(kind,true),names:[r.technician||r.responsible,client?.contact]});
 }
-async function printServiceOrder(r){const client=data.clients?.find(x=>x.id===r.client_id),eq=data.equipment?.find(x=>x.id===r.equipment_id);await PioneiroDocuments.open({title:'Ordem de serviço',number:num(r),date:humanDate(r.date),meta:[...documentMeta(client,{...eq,...r}),['Equipamento',r.equipment_name||eq?.name,'wide'],['Marca / modelo',[r.brand||eq?.brand,r.model||eq?.model].filter(Boolean).join(' / ')],['Número de série',r.serial||eq?.serial],['Tipo de atendimento',r.type],['Situação',r.status]],blocks:[{type:'text',title:'Problema relatado',text:r.issue},{type:'text',title:'Condição do equipamento ao receber',text:r.condition},{type:'text',title:'Serviços executados',text:r.services},{type:'text',title:'Observações e recomendações',text:r.notes}],signatures:['Técnico responsável','Responsável pelo cliente']},{kind:'orders',id:r.id,version:r.version,write:can('orders',true),names:[r.technician,client?.contact]});}
+async function printServiceOrder(order){
+ let photos=[];
+ try{
+  const bundle=await loadOrderPhotos(order.id);
+  order=bundle.order;photos=bundle.photos;
+ }catch(error){if(error.status!==404)throw error;}
+ const client=data.clients?.find(x=>x.id===order.client_id);
+ const equipment=data.equipment?.find(x=>x.id===order.equipment_id);
+ const blocks=[
+  {type:'text',title:'Problema relatado',text:order.issue},
+  {type:'text',title:'Condição do equipamento ao receber',text:order.condition},
+  {type:'text',title:'Serviços executados',text:order.services},
+  {type:'text',title:'Observações e recomendações',text:order.notes}
+ ];
+ if(photos.length)blocks.push({type:'photos',items:photos});
+ await PioneiroDocuments.open({
+  title:'Ordem de serviço',number:num(order),date:humanDate(order.date),
+  meta:[...documentMeta(client,{...equipment,...order}),['Equipamento',order.equipment_name||equipment?.name,'wide'],
+   ['Marca / modelo',[order.brand||equipment?.brand,order.model||equipment?.model].filter(Boolean).join(' / ')],
+   ['Número de série',order.serial||equipment?.serial],['Tipo de atendimento',order.type],['Situação',order.status]],
+  blocks,signatures:['Técnico responsável','Responsável pelo cliente']
+ },{kind:'orders',id:order.id,version:order.version,write:can('orders',true),names:[order.technician,client?.contact]});
+}
 function inventoryPicker(pending={}){
  const preferred=pending.client_id||(view==='client'?clientId:'');dialog('Gerar inventário do cliente',`<form id="inventory-print-form"><div class="form-grid">${fieldsHTML([['client_id','Cliente','clients',true],['date','Data do inventário','date',true],['responsible','Responsável','text',true],['unit','Filtrar unidade (opcional)'],['room','Filtrar sala (opcional)']],{date:today(),responsible:user.name,...pending,client_id:preferred})}</div><div class="actions"><button class="primary">Gerar inventário em A4</button></div></form>`);
  if($('#business-new-client'))$('#business-new-client').onclick=()=>{const pending=Object.fromEntries(new FormData($('#inventory-print-form')));$('#modal').close();form('clients',{}, {onSaved:saved=>inventoryPicker({...pending,client_id:saved.id})});};
