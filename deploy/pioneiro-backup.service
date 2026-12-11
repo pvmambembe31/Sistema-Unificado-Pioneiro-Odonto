@@ -1,0 +1,9 @@
+[Unit]
+Description=Backup Pioneiro HUB
+[Service]
+Type=oneshot
+User=pioneiro
+Group=pioneiro
+Environment=HUB_DATA=/var/lib/pioneiro-hub
+ExecStart=/usr/bin/python3 /opt/pioneiro-hub/server/app.py backup
+UMask=0077

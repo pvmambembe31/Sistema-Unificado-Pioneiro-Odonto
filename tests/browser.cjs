@@ -1,0 +1,36 @@
+// E2E local: HUB_PLAYWRIGHT e HUB_CHROME podem indicar instalações existentes.
+const {chromium}=require(process.env.HUB_PLAYWRIGHT||'playwright');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+(async()=>{
+ const root=path.resolve(__dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'pioneiro-e2e-'));
+ const password=crypto.randomBytes(20).toString('hex'),env={...process.env,HUB_DATA:temp,HUB_TEST_PASSWORD:password};
+ const init="import os,sys;sys.path.insert(0,'server');import app;app.init();c=app.sqlite3.connect(app.DATA/'hub.sqlite3');c.execute('INSERT INTO users(username,name,password,role,permissions) VALUES(?,?,?,?,?)',('test','Teste local',app.password_hash(os.environ['HUB_TEST_PASSWORD']),'admin','{}'));c.commit();c.close()";
+ const setup=cp.spawnSync('python',['-B','-c',init],{cwd:root,env,windowsHide:true,encoding:'utf8'});if(setup.status!==0)throw Error(setup.stderr);
+ const server=cp.spawn('python',['-B','server/app.py','serve','--port','18088'],{cwd:root,env,windowsHide:true,stdio:'ignore'});
+ let browser;
+ try{
+  for(let i=0;i<50;i++){try{if((await fetch('http://127.0.0.1:18088/')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
+  browser=await chromium.launch({headless:true,...(process.env.HUB_CHROME?{executablePath:process.env.HUB_CHROME}:{})});
+  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:18088/');
+  await page.locator('#username').fill('test');await page.locator('#password').fill(password);await page.getByRole('button',{name:'Entrar',exact:true}).click();
+  await page.getByRole('heading',{name:'Seu dia de trabalho, em um só lugar.'}).waitFor();
+  await page.locator('nav [data-nav="clients"]').click();await page.locator('[data-new="clients"]').click();
+  await page.locator('#field-name').fill('SECONCI — teste');await page.locator('#field-document').fill('123456789');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();
+  await page.locator('[data-client]').click();await page.getByRole('heading',{name:'SECONCI — teste',exact:true}).waitFor();
+  await page.locator('[data-tab="equipment"]').click();await page.locator('[data-new="equipment"]').click();
+  for(const [key,value] of Object.entries({unit:'Rio',room:'Sala 1',name:'Cadeira',brand:'Dabi',serial:'ABC123'}))await page.locator('#field-'+key).fill(value);
+  await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[data-tab="orders"]').click();await page.locator('[data-new="orders"]').click();await page.locator('#field-equipment_id').selectOption({label:'Cadeira · Dabi · ABC123'});await page.locator('#field-issue').fill('Revisão de funcionamento');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[data-os]').click();assert.match(await page.locator('#modal').innerText(),/ABC123/);await page.locator('#close-modal').click();
+  await page.locator('nav [data-nav="stock"]').click();await page.locator('[data-new="stock"]').click();await page.locator('#field-name').fill('Mangueira');await page.locator('#field-sku').fill('M1');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[data-move]').click();await page.locator('#field-quantity').fill('5');await page.locator('#field-reason').fill('Compra');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.locator('td .badge').filter({hasText:'5'}).waitFor();
+  await page.locator('nav [data-nav="reports"]').click();await page.locator('[data-period="month"]').click();await page.getByRole('heading',{name:'Pioneiro Odonto · Relatório de serviços'}).waitFor();
+  await page.locator('nav [data-nav="users"]').click();await page.locator('#new-user').click();await page.locator('#u-name').fill('Técnico teste');await page.locator('#u-username').fill('tech');await page.locator('#u-password').fill(password);await page.locator('[data-perm="orders"][value="write"]').check();await page.getByRole('button',{name:'Criar acesso',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('cell',{name:'Técnico teste',exact:true}).waitFor();
+  await page.locator('#logout').click();await page.locator('#username').fill('tech');await page.locator('#password').fill(password);await page.getByRole('button',{name:'Entrar',exact:true}).click();await page.locator('nav [data-nav="orders"]').waitFor();assert.equal(await page.locator('nav [data-nav="finance"]').count(),0);assert.equal(await page.locator('nav [data-nav="users"]').count(),0);
+  await page.setViewportSize({width:390,height:844});await page.locator('nav [data-nav="orders"]').click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.locator('#refresh').click();await page.getByText('Dados atualizados.',{exact:true}).waitFor();assert.deepEqual(errors,[]);
+  console.log('E2E OK: login, cliente, equipamento/sala, OS, estoque, relatório, acesso restrito, celular e atualização.');
+ }finally{if(browser)await browser.close();server.kill();await new Promise(r=>server.once('exit',r));fs.rmSync(temp,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1;});

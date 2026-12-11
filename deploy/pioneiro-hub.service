@@ -1,0 +1,21 @@
+[Unit]
+Description=Pioneiro Odonto HUB
+After=network.target
+
+[Service]
+User=pioneiro
+Group=pioneiro
+WorkingDirectory=/opt/pioneiro-hub
+Environment=HUB_DATA=/var/lib/pioneiro-hub
+EnvironmentFile=-/etc/pioneiro-hub.env
+ExecStart=/usr/bin/python3 /opt/pioneiro-hub/server/app.py serve --host 127.0.0.1 --port 8080
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/pioneiro-hub
+
+[Install]
+WantedBy=multi-user.target

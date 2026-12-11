@@ -1,0 +1,7 @@
+[Unit]
+Description=Backup diario Pioneiro HUB
+[Timer]
+OnCalendar=*-*-* 02:00:00 America/Sao_Paulo
+Persistent=true
+[Install]
+WantedBy=timers.target
