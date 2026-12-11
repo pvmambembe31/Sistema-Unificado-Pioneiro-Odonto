@@ -32,13 +32,13 @@ def main():
  print('Localizando o servidor pelo acesso existente do Debian Hub...',flush=True)
  host=None;failures=[]
  for candidate in HOSTS:
-  result=subprocess.run(['ssh.exe',*options,USER+'@'+candidate,'printf PIONEIRO_SSH_OK'],capture_output=True,text=True,timeout=15)
+  result=subprocess.run(['ssh.exe',*options,USER+'@'+candidate,'printf PIONEIRO_SSH_OK'],capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=15)
   if result.returncode==0 and result.stdout=='PIONEIRO_SSH_OK':host=candidate;break
   failures.append(candidate+': '+result.stderr.strip()[-300:])
  if not host: raise RuntimeError('Nao foi possivel conectar com a chave e identidade existentes.\n'+'\n'.join(failures))
  print('Conectado. Conferindo o pacote e transferindo os arquivos...',flush=True)
  target=USER+'@'+host
- stage_result=run(['ssh.exe',*options,target,"umask 077; mktemp -d /home/helena/.pioneiro-instalar-XXXXXXXX"],capture_output=True,text=True,timeout=15)
+ stage_result=run(['ssh.exe',*options,target,"umask 077; mktemp -d /home/helena/.pioneiro-instalar-XXXXXXXX"],capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=15)
  stage=stage_result.stdout.strip()
  if not stage.startswith('/home/helena/.pioneiro-instalar-') or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-' for c in stage):raise RuntimeError('O destino de transferencia retornado pelo servidor e invalido.')
  run(['scp.exe',*options,str(bundle),target+':'+stage+'/Pioneiro-Debian.pyz'])
@@ -46,14 +46,14 @@ def main():
  remote='sudo -p '+shlex.quote('Senha administrativa do Debian: ')+' /usr/bin/python3 -u '+shlex.quote(stage+'/Pioneiro-Debian.pyz')+(' --recover' if recovery else '')
  run(['ssh.exe',*options,'-t',target,remote])
  print('Buscando o comprovante da instalacao...',flush=True)
- result=subprocess.run(['ssh.exe',*options,target,'cat "$HOME/.local/state/pioneiro-hub/resultado-instalacao.json"'],capture_output=True,text=True)
+ result=subprocess.run(['ssh.exe',*options,target,'cat "$HOME/.local/state/pioneiro-hub/resultado-instalacao.json"'],capture_output=True,text=True,encoding="utf-8",errors="replace")
  if result.returncode:
   print('O comando no Debian terminou com sucesso, mas o Windows nao conseguiu ler o comprovante.\nExecute Recuperar-Acessos.bat; nao e necessario reinstalar o HUB.\nDetalhe: '+result.stderr.strip(),flush=True)
   return 2
  report=json.loads(result.stdout)
  local=Path(os.environ['LOCALAPPDATA'])/'PioneiroOdonto';local.mkdir(parents=True,exist_ok=True)
  report_file=local/'resultado-instalacao.json';report_file.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
- accounts_result=subprocess.run(['ssh.exe',*options,target,'cat "$HOME/.local/state/pioneiro-hub/acessos-iniciais.json"'],capture_output=True,text=True)
+ accounts_result=subprocess.run(['ssh.exe',*options,target,'cat "$HOME/.local/state/pioneiro-hub/acessos-iniciais.json"'],capture_output=True,text=True,encoding="utf-8",errors="replace")
  if accounts_result.returncode==0:
   accounts=json.loads(accounts_result.stdout)
   access_file=local/'ACESSOS-PRIVADOS.txt'
