@@ -55,7 +55,7 @@ function systemPage(){
  <p id="order-counter-status" class="muted">Consultando numeração…</p>
  <button id="reset-order-counter" class="danger-text" disabled>Reiniciar numeração das OS</button></section>
  <section class="card system-card"><h2>Backup geral</h2>
- <p class="muted">Inclui banco de dados, anexos e arquivos da aplicação. Gere uma cópia e baixe para guardar fora do Debian.</p>
+ <p class="muted">Inclui banco de dados, anexos e arquivos da aplicação. O Debian guarda os 3 backups completos mais recentes. Baixe uma cópia para guardar fora do servidor.</p>
  <button id="create-backup" class="primary">Gerar backup agora</button>
  <p id="backup-status" role="status"></p><div id="backup-list"></div></section>`;
 }
@@ -67,7 +67,8 @@ async function loadBackupList(){
  panel.innerHTML=table(['Arquivo','Data','Tamanho','Ação'],rows.map(row=>[
   esc(row.name),esc(new Date(row.created).toLocaleString('pt-BR')),
   (row.size/1024/1024).toLocaleString('pt-BR',{maximumFractionDigits:2})+' MB',
-  `<button type="button" data-backup="${esc(row.name)}">Baixar backup</button>`
+  `<div class="row-actions"><button type="button" data-backup="${esc(row.name)}">Baixar backup</button>
+  <button type="button" class="danger-text" data-delete-backup="${esc(row.name)}">Excluir backup</button></div>`
  ]));
  panel.querySelectorAll('[data-backup]').forEach(button=>button.onclick=guard(async()=>{
   button.disabled=true;
@@ -79,6 +80,15 @@ async function loadBackupList(){
    setTimeout(()=>URL.revokeObjectURL(url),60000);
   }finally{button.disabled=false;}
  }));
+ panel.querySelectorAll('[data-delete-backup]').forEach(button=>button.onclick=()=>{
+  const name=button.dataset.deleteBackup;
+  confirmSystemAction('Excluir backup',`O arquivo <strong>${esc(name)}</strong> será apagado definitivamente do Debian. Esta ação afeta somente a cópia de backup.`,async()=>{
+   await api('backups/'+encodeURIComponent(name),{method:'DELETE',body:{confirm:true}});
+   const status=$('#backup-status');
+   if(status)status.textContent='Backup excluído do Debian.';
+  },loadBackupList);
+ });
+
 }
 
 function bindSystemPage(){

@@ -71,6 +71,17 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   const downloadWait=page.waitForEvent('download');await page.locator('#export-csv').click();const download=await downloadWait;assert.match(download.suggestedFilename(),/Pioneiro-orders/);
   await page.locator('#kind').selectOption('equipment');await page.locator('#report-form button[type="submit"]').click();await page.locator('.report-document h2').filter({hasText:'Inventário dos clientes'}).waitFor();assert.match(await page.locator('.report-document').innerText(),/ABC123/);
   await page.locator('nav [data-nav="users"]').click();await page.locator('#new-user').click();await page.locator('#u-name').fill('Técnico teste');await page.locator('#u-username').fill('tech');await page.locator('#u-password').fill(password);await page.locator('[data-perm="orders"][value="write"]').check();await page.getByRole('button',{name:'Criar acesso',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('cell',{name:'Técnico teste',exact:true}).waitFor();
+  await page.locator('nav [data-nav="system"]').click();
+  await page.locator('#create-backup').click();
+  const deleteBackup=page.locator('[data-delete-backup]').first();
+  await deleteBackup.waitFor();
+  await deleteBackup.click();
+  await page.locator('#system-cancel').click();
+  assert.equal(await deleteBackup.count(),1);
+  await deleteBackup.click();
+  await page.locator('#system-confirm button[type=submit]').click();
+  await page.getByText('Backup excluído do Debian.',{exact:true}).waitFor();
+  await deleteBackup.waitFor({state:'detached'});
   await page.locator('#logout').click();await page.locator('#username').fill('tech');await page.locator('#password').fill(password);await page.getByRole('button',{name:'Entrar no HUB',exact:true}).click();await page.locator('nav [data-nav="orders"]').waitFor();assert.equal(await page.locator('nav [data-nav="finance"]').count(),0);assert.equal(await page.locator('nav [data-nav="users"]').count(),0);
   await page.setViewportSize({width:390,height:844});await page.locator('nav [data-nav="orders"]').click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.locator('#refresh').click();await page.getByText('Dados atualizados.',{exact:true}).waitFor();assert.deepEqual(errors,[]);

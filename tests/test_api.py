@@ -33,6 +33,35 @@ class HubTest(unittest.TestCase):
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_backup_retention_and_definitive_deletion(self):
+  import os
+  from unittest.mock import patch
+  names=[f'backup-2026120{i}-120000.tar.gz' for i in range(1,5)]
+  for index,name in enumerate(names):
+   path=app.DATA/name
+   path.write_bytes(b'old backup')
+   os.utime(path,(100000+index,100000+index))
+  install=app.DATA/'antes-instalar-20261214-120000.sqlite3'
+  install.write_bytes(b'install snapshot')
+  with patch.object(app.tarfile,'open',side_effect=OSError('Disco cheio')):
+   with self.assertRaises(OSError):app.make_backup()
+  self.assertEqual([p.name for p,_ in app.list_backups()],list(reversed(names)))
+  status,current=self.request('POST','backups',{},self.admin)
+  self.assertEqual(status,201)
+  current=current['name']
+  backups=[row['name'] for row in self.request('GET','backups',token=self.admin)[1]]
+  self.assertEqual(backups,[current,names[3],names[2]])
+  self.assertTrue(install.exists())
+  path='backups/'+names[3]
+  self.assertEqual(self.request('DELETE',path,{'confirm':True},self.tech)[0],403)
+  self.assertEqual(self.request('DELETE',path,{},self.admin)[0],422)
+  self.assertTrue((app.DATA/names[3]).exists())
+  self.assertEqual(self.request('DELETE',path,{'confirm':True},self.admin),(200,{'deleted':names[3]}))
+  self.assertFalse((app.DATA/names[3]).exists())
+  self.assertEqual(self.request('GET',path,token=self.admin)[0],404)
+  self.assertEqual(self.request('DELETE','backups/'+install.name,{'confirm':True},self.admin)[0],404)
+  self.assertTrue(install.exists())
+
  def test_ti_sequence_backup_and_access_boundaries(self):
   import tarfile
   import sqlite3

@@ -11,6 +11,8 @@ import os
 import re
 from pathlib import Path
 import secrets
+import stat
+import sys
 import sqlite3
 import shutil
 import tarfile
@@ -442,6 +444,23 @@ def reset_order_counter(c,u):
 
 BACKUP_NAME=re.compile(r'backup-[0-9]{8}-[0-9]{6}(?:-[a-f0-9]{8})?\.tar\.gz')
 
+BACKUP_KEEP = 3
+
+def list_backups():
+ files=[]
+ for path in DATA.glob('backup-*.tar.gz'):
+  if not BACKUP_NAME.fullmatch(path.name):continue
+  try:metadata=path.lstat()
+  except FileNotFoundError:continue
+  if stat.S_ISREG(metadata.st_mode):files.append((path,metadata))
+ return sorted(files,key=lambda entry:(entry[1].st_mtime_ns,entry[0].name),reverse=True)
+
+def prune_backups():
+ for path,_ in list_backups()[BACKUP_KEEP:]:
+  try:path.unlink(missing_ok=True)
+  except OSError as error:
+   print(f'Não foi possível excluir o backup antigo {path.name}: {error}',file=sys.stderr,flush=True)
+
 def make_backup():
  # O bloqueio curto mantém as referências e arquivos juntos; a compactação ocorre depois.
  stamp=dt.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(4)
@@ -467,7 +486,11 @@ def make_backup():
     if (ROOT/folder).is_dir():
      tar.add(ROOT/folder,arcname='aplicacao/'+folder,filter=lambda entry:None if '__pycache__' in entry.name.split('/') else entry)
   archive.chmod(0o600)
-  archive.replace(DATA/name)
+  with db() as lock:
+   lock.execute('BEGIN IMMEDIATE')
+   os.utime(archive,None)
+   archive.replace(DATA/name)
+   prune_backups()
  return name
 
 def app(environ,start_response):
@@ -545,14 +568,25 @@ def app(environ,start_response):
      name=make_backup()
      audit(c,u,'create','backups',None)
      return send(201,{'name':name})
-    return send(200,[{'name':p.name,'size':p.stat().st_size,'created':dt.datetime.fromtimestamp(p.stat().st_mtime,dt.timezone.utc).isoformat()} for p in sorted(DATA.glob('backup-*.tar.gz'),reverse=True) if BACKUP_NAME.fullmatch(p.name) and p.is_file() and not p.is_symlink()])
-   if path.startswith('/api/backups/') and method=='GET':
+    return send(200,[{'name':p.name,'size':metadata.st_size,'created':dt.datetime.fromtimestamp(metadata.st_mtime,dt.timezone.utc).isoformat()} for p,metadata in list_backups()])
+   backup_route=re.fullmatch(r'/api/backups/([^/]+)',path)
+   if backup_route and method in ('GET','DELETE'):
     require_ti(u)
-    name=path.rsplit('/',1)[-1]
+    name=backup_route[1]
+    if not BACKUP_NAME.fullmatch(name):raise APIError(404,'Backup não encontrado.')
     archive=DATA/name
-    if not BACKUP_NAME.fullmatch(name) or not archive.is_file() or archive.is_symlink():
-     raise APIError(404,'Backup não encontrado.')
-    stream=archive.open('rb')
+    if method=='DELETE':
+     if body.get('confirm') is not True:raise APIError(422,'Confirme a exclusão definitiva.')
+     c.execute('BEGIN IMMEDIATE')
+     if archive.is_symlink() or not archive.is_file():raise APIError(404,'Backup não encontrado.')
+     try:archive.unlink()
+     except FileNotFoundError:raise APIError(404,'Backup não encontrado.')
+     except PermissionError:raise APIError(409,'O arquivo está em uso ou não pode ser removido agora.')
+     audit(c,u,'delete','backups',None)
+     return send(200,{'deleted':name})
+    if archive.is_symlink() or not archive.is_file():raise APIError(404,'Backup não encontrado.')
+    try:stream=archive.open('rb')
+    except FileNotFoundError:raise APIError(404,'Backup não encontrado.')
     try:
      start_response('200 OK',headers+[('Content-Type','application/gzip'),('Content-Length',str(os.fstat(stream.fileno()).st_size)),('Content-Disposition',f'attachment; filename="{name}"')])
     except Exception:
