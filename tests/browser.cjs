@@ -4,7 +4,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
 (async()=>{
  const root=path.resolve(__dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'pioneiro-e2e-'));
  const password=crypto.randomBytes(20).toString('hex'),env={...process.env,HUB_DATA:temp,HUB_TEST_PASSWORD:password};
- const init="import os,sys;sys.path.insert(0,'server');import app;app.init();c=app.sqlite3.connect(app.DATA/'hub.sqlite3');c.execute('INSERT INTO users(username,name,password,role,permissions) VALUES(?,?,?,?,?)',('test','Teste local',app.password_hash(os.environ['HUB_TEST_PASSWORD']),'admin','{}'));c.commit();c.close()";
+ const init="import os,sys;sys.path.insert(0,'server');import app;app.init();c=app.sqlite3.connect(app.DATA/'hub.sqlite3');c.execute('INSERT INTO users(username,name,password,role,permissions) VALUES(?,?,?,?,?)',('test','Teste local',app.password_hash(os.environ['HUB_TEST_PASSWORD']),'ti','{}'));c.commit();c.close()";
  const setup=cp.spawnSync('python',['-B','-c',init],{cwd:root,env,windowsHide:true,encoding:'utf8'});if(setup.status!==0)throw Error(setup.stderr);
  const server=cp.spawn('python',['-B','server/app.py','serve','--port','18088'],{cwd:root,env,windowsHide:true,stdio:'ignore'});
  let browser;
@@ -36,16 +36,32 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
     match('Dabi','Dado','misspelling'),match('ABC123','ABC124','misspelling')].filter(m=>m.offset>=0);
    await route.fulfill({json:{matches}});
   });
-  await page.locator('#field-issue').fill(input);
+  await page.locator('#field-issue').fill(input+' ');
   const saveOrder=page.getByRole('button',{name:'Salvar OS',exact:true});
-  await saveOrder.click();
   const suggestion=page.getByRole('button',{name:'Corrigir para “Os testes”',exact:true});
   await suggestion.waitFor();
-  assert.equal(await page.locator('#field-issue').inputValue(),input.replace('equipamnto','equipamento'));
+  assert.equal(await page.locator('#field-issue').inputValue(),input.replace('equipamnto','equipamento')+' ');
   assert.equal(await page.locator('.proofread-panel button').count(),1);
   await suggestion.click();
-  await saveOrder.click();await page.locator('#modal').waitFor({state:'hidden'});
+  await saveOrder.click();await page.locator('#modal').waitFor({state:'hidden'}).catch(async err=>{
+   console.error(await page.locator('#record-form').evaluate(form=>({
+    error:form.querySelector('.error')?.textContent,
+    issue:form.querySelector('#field-issue')?.value,
+    invalid:[...form.elements].filter(el=>el.validity&&!el.validity.valid).map(el=>[el.name,el.validationMessage]),
+    button:form.querySelector('[type=submit]').disabled
+   })));throw err;
+  });
   await page.locator('[data-os]').click();await page.frameLocator('#document-preview-frame').getByText('ABC123',{exact:true}).waitFor();await page.locator('#document-close').click();
+  await page.locator('#theme-toggle').click();
+  await page.screenshot({path:path.resolve(root,'../work/pioneiro-modo-escuro-v35.png')});
+  const chosenTheme=await page.evaluate(()=>document.documentElement.dataset.theme);
+  await page.reload();
+  await page.locator('#theme-toggle').waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),chosenTheme);
+  await page.locator('nav [data-nav="orders"]').click();
+  assert.equal(await page.locator('#listing [data-os]').count(),0);
+  await page.locator('#company-filter').selectOption({label:'SECONCI — teste'});
+  assert.equal(await page.locator('#listing [data-os]').count(),1);
   const savedOrder=await page.evaluate(async()=>(await api('orders'))[0]);
   assert.equal(savedOrder.issue,'O equipamento foi revisado. Os testes foram feitos. Dabi ABC123.');
   await page.unroute('**/api/proofread');

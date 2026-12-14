@@ -1,9 +1,8 @@
 /* Revisão de português nos campos de texto livre. */
 (() => {
   const states = new WeakMap();
-  const checkedForms = new WeakSet();
-  const savingForms = new WeakSet();
   const applying = new WeakSet();
+  const frozen = new WeakSet();
   let retryAfter = 0, lane = 0;
   const queues = [Promise.resolve(), Promise.resolve()];
 
@@ -101,7 +100,7 @@
   async function runReview(field,state,text) {
     try {
       const {matches}=await api('proofread',{method:'POST',body:{text},signal:AbortSignal.timeout?.(4500)});
-      if (!field.isConnected || text!==field.value) return;
+      if (!field.isConnected || frozen.has(field) || text!==field.value) return;
       const changes=changesFor(text,matches);
       let value=text, last=-1;
       const automatic=[];
@@ -145,47 +144,31 @@
     const field=event.target;
     if (!field.matches?.('[data-proofread]') || applying.has(field)) return;
     const state=stateFor(field);
+    frozen.delete(field);
+    clearTimeout(state.timer);
     state.dirty=true;
     state.checked=null;
     state.panel?.remove();
     state.panel=null;
-    if(field.form)checkedForms.delete(field.form);
+    if(!event.isComposing)state.timer=setTimeout(()=>{
+      if(document.activeElement===field && field.selectionEnd===field.value.length && /[\s.,;:!?)]$/u.test(field.value))void review(field);
+    },550);
   });
 
   document.addEventListener('focusout',event=>{
-    if(event.target.matches?.('[data-proofread]')) void review(event.target);
+    const field=event.target;
+    if(field.matches?.('[data-proofread]') && !(event.relatedTarget?.type==='submit' && event.relatedTarget.form===field.form)) void review(field);
   });
 
-  document.addEventListener('submit',async event=>{
-    const form=event.target;
-    if (checkedForms.has(form)) {checkedForms.delete(form);return;}
+  window.reviewFormText=async form=>{
     const fields=[...form.querySelectorAll('[data-proofread]')].filter(field=>stateFor(field).dirty);
-    if (!fields.length) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (savingForms.has(form)) return;
-    savingForms.add(form);
-    const submitter=event.submitter;
-    let resumed=false;
-    if (submitter) submitter.disabled=true;
-    try {
-      await Promise.all(fields.map(review));
-      if (!form.isConnected || !form.closest('dialog')?.open) return;
-      checkedForms.add(form);
-      const pending=form.querySelector('.proofread-panel');
-      if(pending && !form.dataset.proofreadOffered){
-        form.dataset.proofreadOffered='true';
-        pending.scrollIntoView({block:'nearest'});
-        pending.querySelector('button')?.focus({preventScroll:true});
-        toast('Há sugestões de português. Revise ou toque em Salvar de novo.');
-        return;
-      }
-      if(submitter)submitter.disabled=false;
-      resumed=true;
-      try{form.requestSubmit(submitter||undefined);}finally{checkedForms.delete(form);}
-    } finally {
-      if(submitter&&!resumed)submitter.disabled=false;
-      savingForms.delete(form);
+    if(!fields.length)return;
+    let deadline;
+    try{
+      await Promise.race([Promise.all(fields.map(review)),new Promise(resolve=>{deadline=setTimeout(resolve,1250);})]);
+    }finally{
+      clearTimeout(deadline);
+      fields.forEach(field=>frozen.add(field));
     }
-  },true);
+  };
 })();

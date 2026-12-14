@@ -12,7 +12,7 @@ A pagina inicial do Pages carrega diretamente o novo HUB, com seus arquivos na r
 
 O código atual fica em `hub/` e `server/`. Veja [IMPLEMENTACAO.md](IMPLEMENTACAO.md) para os detalhes técnicos. Não coloque senhas, chaves ou os arquivos de acesso inicial neste repositório.
 
-A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.4.1.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.
+A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.5.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.
 
 A versão 3.1 gera o PDF A4 no navegador e oferece opções para baixar, abrir e compartilhar. A OS e os outros cinco documentos operacionais aceitam assinatura manuscrita em cada campo de assinatura, com nome e data registrados no Debian. Alterações no conteúdo exigem novas assinaturas.
 
@@ -25,3 +25,5 @@ Na versão 3.3, adicione fotos enquanto preenche uma nova OS e salve tudo de uma
 A versão 3.3.1 coloca as fotos lado a lado na própria OS. Se faltar espaço, a página extra identifica a continuação pelo mesmo número e preserva todas as fotos e legendas.
 
 A versão 3.4 integra o LanguageTool 6.6 de código aberto em português do Brasil. O atualizador baixa a distribuição original a partir de espelhos MacPorts ou do LanguageTool e compara o SHA-256 com o publicado pelo projeto, prepara Java 17 ou superior quando necessário e testa o serviço antes de ativar o HUB. O Debian precisa de internet na primeira instalação. O corretor escuta somente na interface local e os textos são revisados ao sair dos campos ou salvar. Alterações de ortografia claras são aplicadas e as demais aparecem como sugestões. Se o serviço estiver indisponível, o HUB ainda permite salvar o formulário.
+
+Na versão 3.5, o acesso `adm/ti` recebe uma senha escolhida no terminal do Debian durante a primeira atualização. O painel TI permite baixar o backup e reiniciar a numeração em uma nova série sem renumerar as ordens antigas. A permissão de revogar/excluir acessos pode ser concedida pelo TI. O backup inclui SQLite, anexos e arquivos da aplicação. Guarde uma cópia fora do servidor e mantenha o arquivo privado.

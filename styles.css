@@ -52,3 +52,32 @@ aside{overflow-y:auto}.row-actions{display:flex;gap:6px;flex-wrap:wrap}.danger-t
 .proofread-panel{border-left:3px solid #a37a29;background:#fcf7eb;padding:8px;margin:6px 0 10px;overflow-wrap:anywhere}
 .proofread-panel div{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:4px 0;color:#493815;font-size:.82rem}
 .proofread-panel button{font-size:.78rem;padding:5px 8px}
+
+.system-card{margin-bottom:20px}
+#company-filter{min-width:min(100%,260px);margin-bottom:12px}
+@media screen{
+:root[data-theme=dark]{color-scheme:dark;color:#eff4fa;background:#0e1c2b;--navy:#e1ebf5;--wine:#ffb5cc;--wine-dark:#7c294b;--wine-soft:#3d2436;--muted:#b7c4d2;--line:#34495f;--shadow:0 5px 20px #030b16aa}
+html[data-theme=dark] body :is(aside,.workspace>header,.card,dialog,.login-panel,.document-toolbar,.document-actions,.document-status,.report-document){background:#172b40;color:#edf3f9}
+html[data-theme=dark] body button{background:#20384f;border-color:#46627c;color:#f0f5fa}
+html[data-theme=dark] body :is(input,select,textarea){background-color:#20384f;border-color:#46627c;color:#f0f5fa}
+html[data-theme=dark] body :is(td,.breadcrumb strong,.user-menu small,.footer-brand){color:#cbdae8}
+html[data-theme=dark] body #toast{background:#20384f;color:#f0f5fa;border:1px solid #597892}
+html[data-theme=dark] body button:hover{background:#2c4964}
+html[data-theme=dark] body .primary{background:#953458;border-color:#b35878;color:white}
+html[data-theme=dark] body .primary:hover{background:#77304e}
+html[data-theme=dark] body :is(nav button.active,.tabs button.active){background:#49273f;color:#ffb5cc}
+html[data-theme=dark] body :is(th,.report-empty,.account-heading,.report-metrics,.delete-summary,.order-photo-image,.item-photo,.operation-note){background:#20384f;color:#e1ebf5}
+html[data-theme=dark] body tbody tr:hover{background:#1d344b}
+html[data-theme=dark] body :is(td,.table-wrap,.document-toolbar,.document-actions){border-color:var(--line)}
+html[data-theme=dark] body :is(.breadcrumb,.brand>span,.footer-brand,.workspace-footer,.login-help,.stat-caption,.document-toolbar span,.empty){color:#bccada}
+html[data-theme=dark] body .brand img{background:#fff;border-radius:10px;padding:4px}
+html[data-theme=dark] body .danger-text{background:#452839;color:#ffb8c7;border-color:#704153}
+html[data-theme=dark] body .danger-button{background:#972f54;color:#fff}
+html[data-theme=dark] body .proofread-panel{background:#423820;border-color:#d4ac56}
+html[data-theme=dark] body .proofread-panel div{color:#ffedbd}
+html[data-theme=dark] body .error{color:#ffb2bd}
+html[data-theme=dark] body .light-button{background:#f7e7ef;color:#5c1734}
+html[data-theme=dark] body .signature-dialog canvas{background:#fff}
+html[data-theme=dark] body .badge{background:#163c37;color:#bcf5df}
+html[data-theme=dark] body .badge.warning{background:#4d3722;color:#ffdfaa}
+}

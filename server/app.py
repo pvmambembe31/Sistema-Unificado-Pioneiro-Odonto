@@ -12,9 +12,12 @@ import re
 from pathlib import Path
 import secrets
 import sqlite3
+import shutil
+import tarfile
+import tempfile
 import time
 from threading import BoundedSemaphore
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from urllib.parse import parse_qs, unquote, urlencode
 from urllib.request import build_opener, ProxyHandler
 from wsgiref.simple_server import make_server, WSGIServer
@@ -25,7 +28,7 @@ DATA = Path(os.environ.get('HUB_DATA', ROOT / 'data')).resolve()
 ORIGINS = {x.strip() for x in os.environ.get('HUB_ORIGINS', '').split(',') if x.strip()}
 MODULES = {'clients', 'equipment', 'orders', 'stock', 'movements', 'finance', 'employees', 'reports', 'documents'}
 FORM_KINDS={'purchase_orders','preventive','withdrawals','sales_inventory'}
-MODULES.update(FORM_KINDS)
+MODULES.update(FORM_KINDS | {'access_control'})
 FIELDS = {
  'clients': {'name','document','contact','phone','email','address','contract','notes'},
  'equipment': {'client_id','unit','room','name','brand','model','serial','asset_tag','status','notes'},
@@ -56,6 +59,7 @@ def init():
  with db() as c:
   c.executescript('''
   PRAGMA journal_mode=WAL;
+  CREATE TABLE IF NOT EXISTS hub_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL, permissions TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, employee_id INTEGER);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),expires REAL NOT NULL);
   CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,data TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,updated TEXT NOT NULL,author INTEGER NOT NULL REFERENCES users(id),dedupe TEXT);
@@ -88,7 +92,18 @@ def check_password(password, saved):
  return hmac.compare_digest(digest,hashlib.pbkdf2_hmac('sha256',password.encode(),salt.encode(),600000).hex())
 
 def permitted(user, module, write=False):
- return user['role']=='admin' or ('write' if write else 'read') in json.loads(user['permissions']).get(module,[])
+ if user['role']=='ti':return True
+ if module=='employees' and write:return False
+ permissions=json.loads(user['permissions'])
+ if module=='access_control':return ('write' if write else 'read') in permissions.get(module,[])
+ return user['role']=='admin' or ('write' if write else 'read') in permissions.get(module,[])
+
+def validate_permissions(permissions):
+ if not isinstance(permissions,dict) or any(k not in MODULES or not isinstance(v,list) or any(p not in ('read','write') for p in v) or ('write' in v and 'read' not in v) for k,v in permissions.items()):
+  raise APIError(422,'Permissões inválidas.')
+
+def require_ti(user):
+ if user['role']!='ti':raise APIError(403,'Esta operação é exclusiva do acesso ADM/TI.')
 
 def require(user, module, write=False):
  if not permitted(user,module,write): raise APIError(403,'Seu acesso não permite esta operação.')
@@ -184,8 +199,9 @@ def deletion_plan(c,u,kind,rid):
   if not linked:break
   plan.extend(('records',row) for row in linked);selected.update(row['id'] for row in linked)
  if kind=='clients':plan.extend(('documents',dict(r)) for r in c.execute('SELECT * FROM documents WHERE client_id=? AND deleted_at IS NULL',(rid,)))
- if len(plan)>1 and u['role']!='admin':raise APIError(409,'Este cadastro tem registros vinculados. Um administrador pode enviá-los juntos à lixeira.')
- if kind=='employees' and c.execute('SELECT 1 FROM users WHERE employee_id=? AND active=1',(rid,)).fetchone() and u['role']!='admin':raise APIError(409,'Este funcionário tem acesso ativo. Um administrador deve desativá-lo.')
+ if len(plan)>1 and u['role'] not in ('admin','ti'):raise APIError(409,'Este cadastro tem registros vinculados. Um administrador pode enviá-los juntos à lixeira.')
+ if kind=='employees' and u['role']!='ti':require_ti(u)
+ if kind=='employees' and c.execute('SELECT 1 FROM users WHERE employee_id=? AND active=1',(rid,)).fetchone() and u['role'] not in ('admin','ti'):raise APIError(409,'Este funcionário tem acesso ativo. Um administrador deve desativá-lo.')
  if kind=='employees' and u['employee_id']==rid:raise APIError(409,'Não é possível excluir o funcionário vinculado ao seu próprio acesso.')
  return plan
 
@@ -217,7 +233,7 @@ def send_to_trash(c,u,kind,rid,version,cascade):
  return {'ok':True,'trash_id':batch,'counts':trash_counts(plan)}
 
 def restore_trash(c,u,tid):
- if u['role']!='admin':raise APIError(403,'A restauração é restrita aos administradores.')
+ if u['role'] not in ('admin','ti'):raise APIError(403,'A restauração é restrita aos administradores.')
  entry=c.execute('SELECT * FROM trash WHERE id=? AND restored_at IS NULL',(tid,)).fetchone()
  if not entry:raise APIError(404,'Item da lixeira não encontrado.')
  plan=json.loads(entry['payload']);restoring={r['id'] for table,r in plan if table=='records'}
@@ -233,7 +249,7 @@ def restore_trash(c,u,tid):
  return {'ok':True,'restored':trash_counts(plan)}
 
 def purge_trash(c,u,tid,confirmation):
- if u['role']!='admin':raise APIError(403,'A exclusão definitiva é restrita aos administradores.')
+ require_ti(u)
  if confirmation.get('confirm') is not True:raise APIError(422,'Confirme a exclusão definitiva.')
  if tid:
   entries=list(c.execute('SELECT * FROM trash WHERE id=? AND restored_at IS NULL',(tid,)))
@@ -407,6 +423,53 @@ def proofread(body):
  finally:
   PROOFREAD_SLOTS.release()
 
+def order_counter(c):
+ row=c.execute("SELECT value FROM hub_settings WHERE key='order_counter'").fetchone()
+ if row:return json.loads(row['value'])
+ # Na primeira instalação, continua acima dos IDs antigos, incluindo os que já foram excluídos.
+ seq=c.execute("SELECT seq FROM sqlite_sequence WHERE name='records'").fetchone()
+ return {'series':1,'next':(seq['seq'] if seq else 0)+1}
+
+def set_order_counter(c,counter):
+ c.execute("INSERT INTO hub_settings VALUES('order_counter',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(counter),))
+
+def reset_order_counter(c,u):
+ old=order_counter(c)
+ counter={'series':old['series']+1,'next':1}
+ set_order_counter(c,counter)
+ audit(c,u,'reset-sequence','orders',None)
+ return counter
+
+BACKUP_NAME=re.compile(r'backup-[0-9]{8}-[0-9]{6}(?:-[a-f0-9]{8})?\.tar\.gz')
+
+def make_backup():
+ # O bloqueio curto mantém as referências e arquivos juntos; a compactação ocorre depois.
+ stamp=dt.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(4)
+ name='backup-'+stamp+'.tar.gz'
+ with tempfile.TemporaryDirectory(prefix='.backup-',dir=DATA) as tmp:
+  stage=Path(tmp)
+  uploads=stage/'uploads';uploads.mkdir()
+  with db() as lock:
+   lock.execute('BEGIN IMMEDIATE')
+   with db() as source, closing(sqlite3.connect(stage/'hub.sqlite3')) as destination:source.backup(destination)
+   for row in lock.execute('SELECT DISTINCT path FROM documents'):
+    path=row['path']
+    if not re.fullmatch(r'[a-f0-9]{64}\.(?:pdf|jpg|png|webp)',path):
+     raise RuntimeError('Nome de anexo inesperado durante o backup.')
+    src=DATA/'uploads'/path
+    # O upload usa o hash como nome e pode regravar o mesmo conteúdo. A cópia isola o arquivo do original.
+    shutil.copyfile(src,uploads/path)
+  archive=stage/name
+  with tarfile.open(archive,'w:gz') as tar:
+   tar.add(stage/'hub.sqlite3',arcname='hub.sqlite3')
+   tar.add(uploads,arcname='uploads')
+   for folder in ('hub','server','deploy'):
+    if (ROOT/folder).is_dir():
+     tar.add(ROOT/folder,arcname='aplicacao/'+folder,filter=lambda entry:None if '__pycache__' in entry.name.split('/') else entry)
+  archive.chmod(0o600)
+  archive.replace(DATA/name)
+ return name
+
 def app(environ,start_response):
  origin=environ.get('HTTP_ORIGIN','')
  headers=[('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')]
@@ -470,33 +533,79 @@ def app(environ,start_response):
     c.execute('UPDATE sessions SET expires=0 WHERE token=?',(hashed,));return send(200,{'ok':True,'persistent':True})
    if path=='/api/logout' and method=='POST':
     c.execute('DELETE FROM sessions WHERE token=?',(hashed,)); return send(200,{'ok':True})
-   if path=='/api/users':
-    if u['role']!='admin': raise APIError(403,'Apenas administradores gerenciam acessos.')
-    if method=='GET': return send(200,[user_public(r) for r in c.execute('SELECT * FROM users ORDER BY name')])
+   if path=='/api/order-counter' and method in ('GET','POST'):
+    require_ti(u)
+    if method=='GET':return send(200,order_counter(c))
+    if body.get('confirm')!='REINICIAR':raise APIError(422,'Digite REINICIAR para confirmar.')
+    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),hashlib.sha256((method+path).encode()+raw).hexdigest(),lambda:reset_order_counter(c,u))
+    return send(200,result)
+   if path=='/api/backups' and method in ('GET','POST'):
+    require_ti(u)
     if method=='POST':
-     username=str(body.get('username','')).strip().lower();password=str(body.get('password','')); role=body.get('role');permissions=body.get('permissions',{})
-     if not username or len(username)>100 or not 8<=len(password)<=128 or role not in ('admin','staff') or not str(body.get('name','')).strip(): raise APIError(422,'Informe nome, usuário, perfil e senha com pelo menos 8 caracteres.')
-     if not isinstance(permissions,dict) or any(k not in MODULES or not isinstance(v,list) or any(p not in ('read','write') for p in v) or ('write' in v and 'read' not in v) for k,v in permissions.items()): raise APIError(422,'Permissões inválidas.')
-     if body.get('employee_id'): get_record(c,body['employee_id'],'employees')
+     name=make_backup()
+     audit(c,u,'create','backups',None)
+     return send(201,{'name':name})
+    return send(200,[{'name':p.name,'size':p.stat().st_size,'created':dt.datetime.fromtimestamp(p.stat().st_mtime,dt.timezone.utc).isoformat()} for p in sorted(DATA.glob('backup-*.tar.gz'),reverse=True) if BACKUP_NAME.fullmatch(p.name) and p.is_file() and not p.is_symlink()])
+   if path.startswith('/api/backups/') and method=='GET':
+    require_ti(u)
+    name=path.rsplit('/',1)[-1]
+    archive=DATA/name
+    if not BACKUP_NAME.fullmatch(name) or not archive.is_file() or archive.is_symlink():
+     raise APIError(404,'Backup não encontrado.')
+    stream=archive.open('rb')
+    try:
+     start_response('200 OK',headers+[('Content-Type','application/gzip'),('Content-Length',str(os.fstat(stream.fileno()).st_size)),('Content-Disposition',f'attachment; filename="{name}"')])
+    except Exception:
+     stream.close();raise
+    from wsgiref.util import FileWrapper
+    return FileWrapper(stream,1024*1024)
+   if path=='/api/users':
+    require(u,'access_control',method!='GET')
+    if method=='GET':
+     query="SELECT * FROM users WHERE active>=0"+(" AND role='staff'" if u['role']!='ti' else "")+" ORDER BY name"
+     return send(200,[user_public(r) for r in c.execute(query)])
+    if method=='POST':
+     username=str(body.get('username','')).strip().lower();password=str(body.get('password',''))
+     role=body.get('role');permissions=body.get('permissions',{})
+     if username=='adm/ti' or not username or len(username)>100 or not 8<=len(password)<=128 or role not in ('admin','staff') or not str(body.get('name','')).strip():
+      raise APIError(422,'Informe nome, usuário, perfil e senha com pelo menos 8 caracteres.')
+     require_ti(u)
+     validate_permissions(permissions)
+     if body.get('employee_id'):get_record(c,body['employee_id'],'employees')
      rid=c.execute('INSERT INTO users(username,name,password,role,permissions,employee_id) VALUES(?,?,?,?,?,?)',(username,body['name'],password_hash(password),role,json.dumps(permissions),body.get('employee_id') or None)).lastrowid
-     audit(c,u,'create','users',rid);return send(201,{'id':rid})
-   if path.startswith('/api/users/') and method=='PUT':
-    if u['role']!='admin': raise APIError(403,'Apenas administradores gerenciam acessos.')
-    rid=int(path.rsplit('/',1)[1]); target=c.execute('SELECT * FROM users WHERE id=?',(rid,)).fetchone()
-    if not target: raise APIError(404,'Usuário não encontrado.')
-    if set(body)-{'active','password','permissions'}: raise APIError(422,'Campos inválidos para atualização do acesso.')
-    if 'permissions' in body:
-     permissions=body['permissions']
-     if not isinstance(permissions,dict) or any(k not in MODULES or not isinstance(v,list) or any(p not in ('read','write') for p in v) or ('write' in v and 'read' not in v) for k,v in permissions.items()): raise APIError(422,'Permissões inválidas.')
-     c.execute('UPDATE users SET permissions=? WHERE id=?',(json.dumps(permissions),rid))
-    if 'active' in body:
-     if body['active'] not in (0,1): raise APIError(422,'Ativação inválida.')
-     if rid==u['id'] and not body['active']: raise APIError(422,'Você não pode desativar seu próprio acesso.')
-     c.execute('UPDATE users SET active=? WHERE id=?',(body['active'],rid))
-    if 'password' in body:
-     if not 8<=len(str(body['password']))<=128: raise APIError(422,'Senha deve ter entre 8 e 128 caracteres.')
-     c.execute('UPDATE users SET password=? WHERE id=?',(password_hash(body['password']),rid))
-    c.execute('DELETE FROM sessions WHERE user_id=?',(rid,));audit(c,u,'update','users',rid);return send(200,{'ok':True})
+     audit(c,u,'create','users',rid)
+     return send(201,{'id':rid})
+   user_route=re.fullmatch(r'/api/users/([0-9]+)(/revoke)?',path)
+   if user_route and method in ('PUT','DELETE','POST'):
+    rid=int(user_route[1])
+    require(u,'access_control',True)
+    c.execute('BEGIN IMMEDIATE')
+    target=c.execute('SELECT * FROM users WHERE id=? AND active>=0',(rid,)).fetchone()
+    if not target:raise APIError(404,'Usuário não encontrado.')
+    if target['role']=='ti' or (target['role']!='staff' and u['role']!='ti') or rid==u['id']:
+     raise APIError(403,'Este acesso não pode ser alterado por aqui.')
+    if user_route[2] and method=='POST':
+     action='revoke'
+    elif not user_route[2] and method=='DELETE':
+     c.execute("UPDATE users SET active=-1,username=?,name='Acesso excluído',password=?,permissions='{}',employee_id=NULL WHERE id=?",('excluido-'+secrets.token_hex(16),password_hash(secrets.token_urlsafe(32)),rid))
+     action='delete-access'
+    elif not user_route[2] and method=='PUT':
+     if not body or set(body)-{'active','password','permissions'}:raise APIError(422,'Campos inválidos para atualização do acesso.')
+     if 'permissions' in body:
+      require_ti(u)
+      validate_permissions(body['permissions'])
+      c.execute('UPDATE users SET permissions=? WHERE id=?',(json.dumps(body['permissions']),rid))
+     if 'active' in body:
+      if body['active'] not in (0,1):raise APIError(422,'Ativação inválida.')
+      c.execute('UPDATE users SET active=? WHERE id=?',(body['active'],rid))
+     if 'password' in body:
+      if not isinstance(body['password'],str) or not 8<=len(body['password'])<=128:raise APIError(422,'Senha deve ter entre 8 e 128 caracteres.')
+      c.execute('UPDATE users SET password=? WHERE id=?',(password_hash(body['password']),rid))
+     action='update'
+    else:raise APIError(404,'Operação não encontrada.')
+    c.execute('DELETE FROM sessions WHERE user_id=?',(rid,))
+    audit(c,u,action,'users',rid)
+    return send(200,{'ok':True})
    if photo_route and method in ('GET','PUT'):
     rid=int(photo_route.group(1));require(u,'orders',method=='PUT');require(u,'clients')
     if method=='GET':return send(200,order_photo_bundle(c,rid))
@@ -519,7 +628,7 @@ def app(environ,start_response):
     except sqlite3.OperationalError:c.rollback()
     return send(200,result)
    if path=='/api/trash' and method=='GET':
-    if u['role']!='admin':raise APIError(403,'A lixeira é restrita aos administradores.')
+    if u['role'] not in ('admin','ti'):raise APIError(403,'A lixeira é restrita aos administradores.')
     return send(200,[{**{k:r[k] for k in ('id','kind','record_id','label','deleted_at')},'counts':trash_counts(json.loads(r['payload']))} for r in c.execute('SELECT id,kind,record_id,label,payload,deleted_at FROM trash WHERE restored_at IS NULL ORDER BY deleted_at DESC')])
    if path.startswith('/api/trash/') and path.endswith('/restore') and method=='POST':
     tid=path.split('/')[3]
@@ -527,14 +636,16 @@ def app(environ,start_response):
     return send(200,result)
    deletion_parts=path.strip('/').split('/')
    if len(deletion_parts)==4 and deletion_parts[-1]=='deletion-preview' and method=='GET':
+    require_ti(u)
     kind=deletion_parts[1];rid=int(deletion_parts[2]);plan=deletion_plan(c,u,kind,rid)
     return send(200,{'counts':trash_counts(plan),'version':plan[0][1].get('version'),'cascade':len(plan)>1,'label':plan[0][1]['name'] if kind=='documents' else str(json.loads(plan[0][1]['data']).get('name') or json.loads(plan[0][1]['data']).get('description') or kind)})
    if len(deletion_parts)==3 and method=='DELETE' and deletion_parts[1] in set(FIELDS)|{'documents'}:
+    require_ti(u)
     kind=deletion_parts[1];rid=int(deletion_parts[2])
     result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),hashlib.sha256((method+path).encode()+raw+environ.get('HTTP_IF_MATCH','').encode()).hexdigest(),lambda:send_to_trash(c,u,kind,rid,environ.get('HTTP_IF_MATCH',''),body.get('cascade') is True))
     return send(200,result)
    if path=='/api/audit' and method=='GET':
-    if u['role']!='admin': raise APIError(403,'Acesso restrito.')
+    require_ti(u)
     return send(200,[dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 200')])
    if path=='/api/reports' and method=='GET':
     require(u,'reports')
@@ -614,6 +725,15 @@ def app(environ,start_response):
     photos=validate_order_photos(body) if new_order and 'photos' in body else []
     fields={k:v for k,v in body.items() if k!='photos'} if new_order else body
     d=validate(c,kind,fields)
+    if kind=='orders':
+     if rid:
+      old_order=get_record(c,rid,kind)
+      for field in ('order_number','order_series'):
+       if field in old_order:d[field]=old_order[field]
+     else:
+      counter=order_counter(c)
+      d.update(order_number=counter['next'],order_series=counter['series'])
+      set_order_counter(c,{'series':counter['series'],'next':counter['next']+1})
     if kind=='movements':
      balance=sum(json.loads(m['data'])['quantity'] for m in c.execute("SELECT data FROM records WHERE kind='movements' AND deleted_at IS NULL") if json.loads(m['data'])['stock_id']==d['stock_id'])
      if balance+d['quantity']<0: raise APIError(409,'Estoque insuficiente.')
@@ -644,14 +764,8 @@ if __name__=='__main__':
   with db() as c: c.execute('INSERT INTO users(username,name,password,role,permissions) VALUES(?,?,?,?,?)',(username,name,password_hash(pwd),'admin','{}'))
   print('Administrador criado.')
  elif args.command=='backup':
-  import tarfile
-  stamp=dt.datetime.now().strftime('%Y%m%d-%H%M%S');backup_db=DATA/f'backup-{stamp}.sqlite3'
-  with db() as source:
-   clean_purged_uploads(source);source.commit()
-   with sqlite3.connect(backup_db) as target:source.backup(target)
-  archive=DATA/f'backup-{stamp}.tar.gz'
-  with tarfile.open(archive,'w:gz') as tar: tar.add(backup_db,arcname='hub.sqlite3');tar.add(DATA/'uploads',arcname='uploads')
-  backup_db.unlink();print(archive)
+  print(DATA/make_backup())
+
  else:
   print(f'Pioneiro HUB em http://{args.host}:{args.port}')
   with make_server(args.host,args.port,app,server_class=ThreadingServer) as server: server.serve_forever()

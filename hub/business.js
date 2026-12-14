@@ -1,12 +1,12 @@
 /* Fluxos de documentos, exclusão e impressão da Pioneiro. */
 const BUSINESS={
  purchase_orders:{title:'Pedido de compras',prefix:'PC',fields:[['client_id','Cliente','clients',true],['date','Data','date',true],['responsible','Solicitante'],['equipment_name','Equipamento relacionado'],['unit','Unidade'],['room','Consultório / sala'],['supplier','Fornecedor'],['status','Situação',['Solicitado','Aprovado','Recebido','Cancelado']],['notes','Observações','textarea']],columns:[['name','Produto / material','text'],['quantity','Quantidade','number'],['photo','Imagem','photo']]},
- preventive:{title:'Manutenção preventiva',prefix:'MP',fields:[['client_id','Cliente','clients',true],['date','Data da manutenção','date',true],['technician','Técnico responsável','text',true],['unit','Unidade'],['room','Consultório / sala'],['status','Situação',['Planejada','Em andamento','Concluída']],['notes','Observações e recomendações','textarea']],columns:[['name','Equipamento','text'],['issue','Problemas encontrados','textarea'],['requests','Trocas / reparos solicitados','textarea'],['services','Serviços realizados','textarea']]},
- withdrawals:{title:'Retirada de peças e equipamentos',prefix:'RP',fields:[['client_id','Cliente','clients',true],['date','Data da retirada','date',true],['technician','Técnico responsável','text',true],['unit','Unidade de origem'],['room','Consultório / sala'],['return_date','Previsão de retorno','date'],['urgency','Prioridade',['Normal','Urgente']],['status','Situação',['Retirado','Devolvido','Cancelado']],['notes','Observações adicionais','textarea']],columns:[['name','Equipamento / peça','text'],['brand','Marca','text'],['serial','Número de série','text'],['quantity','Qtd.','number'],['issue','Problema relatado','textarea'],['accessories','Acessórios retirados','textarea']]},
+ preventive:{title:'Manutenção preventiva',prefix:'MP',fields:[['client_id','Cliente','clients',true],['date','Data da manutenção','date',true],['technician','Técnico responsável','text',true],['unit','Unidade'],['room','Consultório / sala'],['status','Situação',['Planejada','Em andamento','Concluída']],['notes','Observações e recomendações','textarea']],columns:[['name','Equipamento','text'],['issue','Problemas encontrados','textarea'],['requests','Trocas / reparos solicitados','textarea'],['services','Serviços realizados','textarea'],['photo','Foto','photo']]},
+ withdrawals:{title:'Retirada de peças e equipamentos',prefix:'RP',fields:[['client_id','Cliente','clients',true],['date','Data da retirada','date',true],['technician','Técnico responsável','text',true],['unit','Unidade de origem'],['room','Consultório / sala'],['return_date','Previsão de retorno','date'],['urgency','Prioridade',['Normal','Urgente']],['status','Situação',['Retirado','Devolvido','Cancelado']],['notes','Observações adicionais','textarea']],columns:[['name','Equipamento / peça','text'],['brand','Marca','text'],['serial','Número de série','text'],['quantity','Qtd.','number'],['issue','Problema relatado','textarea'],['accessories','Acessórios retirados','textarea'],['photo','Foto','photo']]},
  sales_inventory:{title:'Inventário de vendas',prefix:'IV',fields:[['date','Data do inventário','date',true],['responsible','Responsável','text',true],['department','Departamento / localização'],['client_id','Cliente relacionado (opcional)','clients'],['notes','Observações','textarea']],columns:[['photo','Foto','photo'],['name','Produto','text'],['brand','Marca','text'],['code','Código','text'],['quantity','Qtd.','number'],['cost_cents','Custo (R$)','money'],['market_cents','Mercado (R$)','money'],['resale_cents','Revenda (R$)','money'],['warranty','Garantia (meses)','number'],['status','Situação','text'],['supplier','Fornecedor','text']]}
 };
 function businessNumber(kind,r){return BUSINESS[kind].prefix+'-'+String(r.id||0).padStart(6,'0');}
-function deleteButton(kind,r){return can(kind==='documents'?'documents':kind,true)?`<button class="danger-text" data-delete-kind="${kind}" data-delete-id="${r.id}" aria-label="Excluir ${esc(labels[kind]||'documento')} ${r.id}">Excluir</button>`:'';}
+function deleteButton(kind,r){return isTI()&&can(kind==='documents'?'documents':kind,true)?`<button class="danger-text" data-delete-kind="${kind}" data-delete-id="${r.id}" aria-label="Excluir ${esc(labels[kind]||'documento')} ${r.id}">Excluir</button>`:'';}
 function businessList(kind,rows){const spec=BUSINESS[kind];return table(['Documento','Cliente / localização','Data','Responsável','Itens','Situação','Ações'],rows.map(r=>[`<strong>${businessNumber(kind,r)}</strong>`,esc(data.clients?.find(c=>c.id===Number(r.client_id))?.name||r.department||'Estoque da empresa'),humanDate(r.date),esc(r.technician||r.responsible||'—'),(r.items||[]).length,`<span class="badge">${esc(r.status||'Registrado')}</span>`,`<button data-business-print="${kind}" data-id="${r.id}">Gerar PDF</button> ${can(kind,true)?`<button data-business-edit="${kind}" data-id="${r.id}">Editar</button> ${deleteButton(kind,r)}`:''}`]));}
 function fixBusinessPermissions(p){for(const kind of ['purchase_orders','preventive','withdrawals'])if(p[kind])p.clients||=['read'];if(p.sales_inventory){p.finance||=['read'];if(p.sales_inventory.includes('write')&&!p.finance.includes('write'))p.finance.push('write');}}
 function fieldsHTML(fields,record){return fields.filter(([key,,type])=>type!=='clients'||can('clients')).map(([key,title,type='text',required])=>{const value=record[key]??'',attrs=`id="business-${key}" name="${key}" ${required?'required':''}`;let input;
@@ -36,7 +36,32 @@ function openBusinessForm(kind,existing={}){
   const pending=draft();$('#modal').close();dialog('Selecionar equipamento',`<form id="choose-equipment"><label for="equipment-choice">Inventário do cliente</label><select id="equipment-choice">${equipment.map(e=>`<option value="${e.id}">${esc(e.name)} · ${esc(e.brand)} · ${esc(e.serial)} · ${esc(e.room)}</option>`).join('')}</select><div class="actions"><button class="primary">Adicionar ao documento</button></div></form>`);$('#choose-equipment').onsubmit=e=>{e.preventDefault();const eq=equipment.find(x=>x.id===Number($('#equipment-choice').value)),next=pending.items.filter(x=>x.name);next.push({name:eq.name,brand:eq.brand,model:eq.model||'',serial:eq.serial,quantity:1});$('#modal').close();openBusinessForm(kind,{...pending,items:next});};
  };
  let requestKey=crypto.randomUUID(),last='';
- $('#business-form').onsubmit=async e=>{e.preventDefault();const btn=e.submitter,values=draft(),body=Object.fromEntries(spec.fields.map(([key])=>[key,values[key]??'']));body.items=items;if(!items.length){$('#business-error').textContent='Adicione pelo menos um item.';return;}const serialized=JSON.stringify(body);if(last&&last!==serialized)requestKey=crypto.randomUUID();last=serialized;btn.disabled=true;try{const saved=await api(kind+(r.id?'/'+r.id:''),{method:r.id?'PUT':'POST',body,headers:{'Idempotency-Key':requestKey,...(r.id?{'If-Match':String(r.version)}:{})}});$('#modal').close();await refresh();toast('Documento salvo.');if(btn.value==='print')await showBusinessDocument(kind,saved);}catch(err){$('#business-error').textContent=err.message;}finally{btn.disabled=false;}};
+ const businessForm=$('#business-form');
+ let saving=false;
+ businessForm.onsubmit=async event=>{
+  event.preventDefault();
+  if(saving)return;
+  const btn=event.submitter;
+  const error=businessForm.querySelector('#business-error');
+  if(!items.length){error.textContent='Adicione pelo menos um item.';return;}
+  saving=btn.disabled=true;
+  error.textContent='';
+  try{
+   await reviewFormText(businessForm);
+   const values=draft(),body=Object.fromEntries(spec.fields.map(([key])=>[key,values[key]??'']));
+   body.items=items;
+   const serialized=JSON.stringify(body);
+   if(last&&last!==serialized)requestKey=crypto.randomUUID();
+   last=serialized;
+   const saved=await api(kind+(r.id?'/'+r.id:''),{method:r.id?'PUT':'POST',body,
+    headers:{'Idempotency-Key':requestKey,...(r.id?{'If-Match':String(r.version)}:{})}});
+   $('#modal').close();
+   await refresh();
+   toast('Documento salvo.');
+   if(btn.value==='print')await showBusinessDocument(kind,saved);
+  }catch(err){error.textContent=err.message;}
+  finally{saving=btn.disabled=false;}
+ };
 }
 function documentMeta(client,r){return [['Cliente',client?.name||'—','wide'],['CPF / CNPJ',client?.document],['Endereço',client?.address,'full'],['Unidade',r.unit],['Consultório / sala',r.room],['Responsável',r.technician||r.responsible]];}
 async function showBusinessDocument(kind,r){
@@ -44,9 +69,9 @@ async function showBusinessDocument(kind,r){
  if(kind==='purchase_orders'){
   base.meta.push(['Equipamento',r.equipment_name,'wide'],['Fornecedor',r.supplier]);base.blocks.push({type:'table',title:'Produtos e materiais solicitados',columns:['Item','Produto / material','Quantidade','Imagem'],widths:[7,61,14,18],rows:r.items.map((x,i)=>[i+1,x.name,x.quantity,x.photo?{photo:x.photo}:'—'])});
  }else if(kind==='preventive'){
-  base.meta.push(['Dia da semana',new Date(r.date+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'long'})],['Situação',r.status]);base.blocks.push({type:'table',title:'Verificação técnica dos equipamentos',columns:['Equipamento','Problemas encontrados','Trocas / reparos solicitados','Serviços realizados'],widths:[23,25,25,27],rows:r.items.map(x=>[[x.name,x.brand,x.serial&&'Série: '+x.serial].filter(Boolean).join('\n'),x.issue||'Não informado',x.requests||'—',x.services||'—'])});
+  base.meta.push(['Dia da semana',new Date(r.date+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'long'})],['Situação',r.status]);base.blocks.push({type:'table',title:'Verificação técnica dos equipamentos',columns:['Equipamento','Problemas encontrados','Trocas / reparos solicitados','Serviços realizados','Foto'],widths:[20,21,22,25,12],rows:r.items.map(x=>[[x.name,x.brand,x.serial&&'Série: '+x.serial].filter(Boolean).join('\n'),x.issue||'Não informado',x.requests||'—',x.services||'—',x.photo?{photo:x.photo}:'-'])});
  }else if(kind==='withdrawals'){
-  base.meta.push(['Previsão de retorno',humanDate(r.return_date)],['Prioridade',r.urgency],['Situação',r.status]);base.blocks.push({type:'table',title:'Itens retirados e condição registrada',columns:['Equipamento / peça','Marca / série','Qtd.','Problema relatado','Acessórios'],widths:[25,20,7,25,23],rows:r.items.map(x=>[x.name,[x.brand,x.serial].filter(Boolean).join('\n'),x.quantity||1,x.issue||'—',x.accessories||'—'])});base.footer='Retirada para avaliação ou manutenção. Acompanhe a previsão de retorno.';
+  base.meta.push(['Previsão de retorno',humanDate(r.return_date)],['Prioridade',r.urgency],['Situação',r.status]);base.blocks.push({type:'table',title:'Itens retirados e condição registrada',columns:['Equipamento / peça','Marca / série','Qtd.','Problema relatado','Acessórios','Foto'],widths:[21,16,7,23,21,12],rows:r.items.map(x=>[x.name,[x.brand,x.serial].filter(Boolean).join('\n'),x.quantity||1,x.issue||'—',x.accessories||'—',x.photo?{photo:x.photo}:'-'])});base.footer='Retirada para avaliação ou manutenção. Acompanhe a previsão de retorno.';
  }else{
   base.meta=[['Responsável',r.responsible,'wide'],['Departamento',r.department],...(client?[['Cliente',client.name,'full']]:[])];base.blocks.push({type:'table',title:'Produtos, preços de referência e garantia',compact:true,columns:['Foto','Produto / marca','Código','Qtd.','Custo un.','Mercado un.','Revenda un.','Garantia','Situação / fornecedor'],widths:[10,20,10,5,11,11,11,8,14],rows:r.items.map(x=>[x.photo?{photo:x.photo}:'—',[x.name,x.brand].filter(Boolean).join('\n'),x.code||'—',x.quantity,money(x.cost_cents),money(x.market_cents),money(x.resale_cents),x.warranty?x.warranty+' meses':'—',[x.status,x.supplier].filter(Boolean).join('\n')])});for(const [key,title] of [['cost_cents','Custo total'],['resale_cents','Valor total de revenda']])base.blocks.push({type:'total',label:title,value:money(r.items.reduce((a,x)=>a+(x[key]||0)*x.quantity,0))});
  }
@@ -96,7 +121,7 @@ async function requestDeletion(kind,id){
 function trashPage(){
  return `<section class="card"><div class="section-heading"><div><h2>Lixeira</h2>
   <p class="muted">Restaure um item ou exclua de vez o cadastro e os registros que foram enviados junto com ele.</p></div>
-  <button type="button" id="empty-trash" class="danger-text" disabled>Esvaziar lixeira</button></div>
+  ${isTI()?'<button type="button" id="empty-trash" class="danger-text" disabled>Esvaziar lixeira</button>':''}</div>
   <div id="trash-list" class="empty">Carregando itens.</div></section>`;
 }
 
@@ -158,10 +183,9 @@ async function loadTrash(){
   esc(trashLabel(row)),esc(labels[row.kind]||row.kind),new Date(row.deleted_at).toLocaleString('pt-BR'),
   Object.values(row.counts).reduce((a,n)=>a+n,0),
   `<div class="row-actions"><button data-restore="${row.id}">Restaurar</button>
-  <button class="danger-text" data-purge="${row.id}">Excluir definitivamente</button></div>`
+  ${isTI()?`<button class="danger-text" data-purge="${row.id}">Excluir definitivamente</button>`:''}</div>`
  ]));
- empty.disabled=!rows.length;
- empty.onclick=()=>confirmTrashPurge(rows,true);
+ if(empty){empty.disabled=!rows.length;empty.onclick=()=>confirmTrashPurge(rows,true);}
  list.querySelectorAll('[data-purge]').forEach(button=>{
   button.onclick=()=>confirmTrashPurge([rows.find(row=>row.id===button.dataset.purge)]);
  });

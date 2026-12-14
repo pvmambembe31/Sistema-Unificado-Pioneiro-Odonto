@@ -1,4 +1,5 @@
 import io
+from contextlib import closing
 import json
 from pathlib import Path
 import sys
@@ -11,7 +12,7 @@ class HubTest(unittest.TestCase):
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory();app.DATA=Path(self.temp.name);app.init()
   with app.db() as c:
-   for username,role,permissions in [('admin','admin',{}),('tech','staff',{'clients':['read'],'orders':['read','write'],'reports':['read'],'documents':['read']}),('finance','staff',{'finance':['read','write'],'reports':['read'],'orders':['read'],'clients':['read'],'documents':['read','write']})]:
+   for username,role,permissions in [('admin','ti',{}),('tech','staff',{'clients':['read'],'orders':['read','write'],'reports':['read'],'documents':['read']}),('finance','staff',{'finance':['read','write'],'reports':['read'],'orders':['read'],'clients':['read'],'documents':['read','write']})]:
     c.execute('INSERT INTO users(username,name,password,role,permissions) VALUES(?,?,?,?,?)',(username,username,app.password_hash('senha-teste-12345'),role,json.dumps(permissions)))
   self.admin=self.request('POST','login',{'username':'admin','password':'senha-teste-12345'})[1]['token']
   self.tech=self.request('POST','login',{'username':'tech','password':'senha-teste-12345'})[1]['token']
@@ -22,13 +23,56 @@ class HubTest(unittest.TestCase):
   route,_,query=path.partition('?')
   env={'PATH_INFO':'/api/'+route,'QUERY_STRING':query,'REQUEST_METHOD':method,'CONTENT_LENGTH':str(len(raw)),'wsgi.input':io.BytesIO(raw),'REMOTE_ADDR':'127.0.0.1','HTTP_AUTHORIZATION':'Bearer '+(token or ''),'HTTP_IDEMPOTENCY_KEY':'request-'+str(getattr(self,'counter',0))}
   self.counter=getattr(self,'counter',0)+1;env.update(headers or {})
-  status=[];result=b''.join(app.app(env,lambda s,h:status.append(s)))
+  status=[];response=app.app(env,lambda s,h:status.append(s))
+  try:result=b''.join(response)
+  finally:
+   if hasattr(response,'close'):response.close()
   try: result=json.loads(result)
   except ValueError: pass
   return int(status[0].split()[0]),result
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_ti_sequence_backup_and_access_boundaries(self):
+  import tarfile
+  import sqlite3
+  client=self.client()
+  staff=self.create('users',{'username':'operador','name':'Operador','password':'senha-segura','role':'admin','permissions':{'access_control':['read','write']}})
+  operator=self.request('POST','login',{'username':'operador','password':'senha-segura'})[1]['token']
+  target=self.create('users',{'username':'assistente','name':'Assistente','password':'senha-segura','role':'staff','permissions':{}})
+  assistant=self.request('POST','login',{'username':'assistente','password':'senha-segura'})[1]['token']
+  self.assertEqual(self.request('GET','backups',token=operator)[0],403)
+  self.assertEqual(self.request('POST','employees',{'name':'Teste'},operator)[0],403)
+  self.assertEqual(self.request('POST',f"users/{target['id']}/revoke",{},operator)[0],200)
+  self.assertEqual(self.request('GET','me',token=assistant)[0],401)
+  self.assertEqual(self.request('DELETE',f"users/{target['id']}",{},operator)[0],200)
+  self.assertNotIn(target['id'],[u['id'] for u in self.request('GET','users',token=self.admin)[1]])
+  self.assertEqual(self.request('DELETE',f"users/{staff['id']}",{},operator)[0],403)
+  body={'client_id':client['id'],'date':'2026-12-14','issue':'Teste','status':'Aberta'}
+  first=self.create('orders',body)
+  self.assertEqual(self.request('POST','order-counter',{'confirm':'REINICIAR'},operator)[0],403)
+  self.assertEqual(self.request('POST','order-counter',{'confirm':'REINICIAR'},self.admin),(200,{'series':2,'next':1}))
+  new=self.create('orders',body)
+  self.assertEqual((new['order_series'],new['order_number']),(2,1))
+  self.assertEqual(self.request('GET',f"orders/{first['id']}",token=self.admin)[1]['order_number'],first['order_number'])
+  pdf=b'%PDF-1.4\nconteudo'
+  self.assertEqual(self.request('POST','documents/upload',pdf,self.admin,{
+   'CONTENT_TYPE':'application/pdf','HTTP_X_CLIENT_ID':str(client['id']),'HTTP_X_FILE_NAME':'relatorio.pdf'})[0],201)
+  status,backup=self.request('POST','backups',{},self.admin)
+  self.assertEqual(status,201)
+  status,compressed=self.request('GET','backups/'+backup['name'],token=self.admin)
+  self.assertEqual(status,200)
+  with tarfile.open(fileobj=io.BytesIO(compressed),mode='r:gz') as tar:
+   names=tar.getnames()
+   self.assertIn('hub.sqlite3',names)
+   self.assertIn('aplicacao/server/app.py',names)
+   attachments=[name for name in names if name.startswith('uploads/') and name.endswith('.pdf')]
+   self.assertEqual(tar.extractfile(attachments[0]).read(),pdf)
+   restored=app.DATA/'restored-test.sqlite3'
+   restored.write_bytes(tar.extractfile('hub.sqlite3').read())
+   with closing(sqlite3.connect(restored)) as c:
+    self.assertEqual(c.execute("SELECT count(*) FROM records WHERE kind='orders'").fetchone()[0],2)
+
  def test_proofread_uses_private_portuguese_engine_and_handles_outage(self):
   from unittest.mock import patch
   from urllib.parse import parse_qs

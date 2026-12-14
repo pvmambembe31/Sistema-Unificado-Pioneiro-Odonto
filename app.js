@@ -2,10 +2,20 @@
 const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const API=(window.HUB_API||'').replace(/\/$/,'');
 let token=localStorage.getItem('pioneiro_token')||sessionStorage.getItem('pioneiro_token')||'',user=null,view='dashboard',clientId=null,clientTab='summary',data={},lastSync='',report=null,installPrompt=null;
-const labels={dashboard:'Visão geral',clients:'Clientes',equipment:'Inventário dos clientes',orders:'Ordens de serviço',stock:'Estoque',finance:'Financeiro',employees:'Funcionários',reports:'Gerador de relatórios',purchase_orders:'Pedidos de compras',preventive:'Manutenção preventiva',withdrawals:'Retirada de peças',sales_inventory:'Inventário de vendas',users:'Acessos',trash:'Lixeira'};
+const companyFilters={orders:'',equipment:''};
+const labels={system:'Painel ADM/TI',dashboard:'Visão geral',clients:'Clientes',equipment:'Inventário dos clientes',orders:'Ordens de serviço',stock:'Estoque',finance:'Financeiro',employees:'Funcionários',reports:'Gerador de relatórios',purchase_orders:'Pedidos de compras',preventive:'Manutenção preventiva',withdrawals:'Retirada de peças',sales_inventory:'Inventário de vendas',users:'Acessos',trash:'Lixeira'};
 const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
 const money=v=>(Number(v||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-const can=(m,w=false)=>user&&(user.role==='admin'||(m!=='trash'&&(user.permissions[m]||[]).includes(w?'write':'read')&&(m!=='sales_inventory'||(user.permissions.finance||[]).includes(w?'write':'read'))));
+const isTI=()=>user?.role==='ti';
+function can(m,w=false){
+ if(!user)return false;
+ if(isTI())return true;
+ if(m==='system'||(m==='employees'&&w))return false;
+ if(m==='users')m='access_control';
+ const has=key=>(user.permissions[key]||[]).includes(w?'write':'read');
+ if(m==='access_control')return has(m);
+ return user.role==='admin'||(m!=='trash'&&has(m)&&(m!=='sales_inventory'||has('finance')));
+}
 const toast=s=>{$('#toast').textContent=s;$('#toast').style.display='block';setTimeout(()=>$('#toast').style.display='none',6000);};
 async function api(path,options={}){
  if(!API&&location.hostname.endsWith('github.io'))throw Error('O endereço do servidor Debian ainda precisa ser configurado.');
@@ -28,12 +38,12 @@ function login(){
  $('#login-form').onsubmit=async e=>{e.preventDefault();const form=e.target,btn=e.submitter;btn.disabled=true;try{const remember=$('#remember').checked,r=await api('login',{method:'POST',body:{username:$('#username').value,password:$('#password').value,remember}});token=r.token;localStorage.setItem('pioneiro_username',$('#username').value);localStorage.removeItem('pioneiro_token');sessionStorage.removeItem('pioneiro_token');(remember?localStorage:sessionStorage).setItem('pioneiro_token',token);try{if(window.PasswordCredential&&navigator.credentials)navigator.credentials.store(new PasswordCredential(form)).catch(()=>{});}catch{}user=r.user;await refresh();}catch(err){$('#login-error').textContent=err.message;}finally{btn.disabled=false;}};
 }
 async function refresh(){
- const modules=Object.keys(labels).filter(m=>!['dashboard','reports','users','trash'].includes(m)&&can(m));
+ const modules=Object.keys(labels).filter(m=>!['dashboard','reports','users','trash','system'].includes(m)&&can(m));
  const results=await Promise.all(modules.map(async m=>[m,await api(m).catch(e=>{if(BUSINESS[m]&&e.status===404)return [];throw e;})]));data=Object.fromEntries(results);if(view==='client'&&clientId&&can('documents'))data.documents=await api('documents?client_id='+clientId);lastSync=new Date().toLocaleTimeString('pt-BR');render();
 }
 function table(columns,rows){return `<div class="table-wrap"><table><thead><tr>${columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${columns.length}" class="empty">Nenhum registro encontrado.</td></tr>`}</tbody></table></div>`;}
 function recordName(kind,id){return data[kind]?.find(x=>x.id===Number(id))?.name||'—';}
-const num=o=>'OS-'+String(o.id).padStart(6,'0');
+const num=o=>'OS-'+String(o.order_number??o.id).padStart(6,'0')+(o.order_series>1?' · Série '+o.order_series:'');
 function editBtn(kind,r){return can(kind,true)?`<button data-edit="${kind}" data-id="${r.id}">Editar</button> ${deleteButton(kind,r)}`:'';}
 function list(kind,rows=data[kind]||[]){
  if(BUSINESS[kind])return businessList(kind,rows);
@@ -50,9 +60,9 @@ function dashboard(){
  const first=user.name.split(' ')[0];
  const stats=[['orders','OS em aberto',open.length,'Acompanhe os atendimentos pendentes'],['clients','Clientes atendidos',(data.clients||[]).length,'Cadastros e histórico centralizados'],['equipment','Equipamentos',(data.equipment||[]).length,'Inventário por unidade e sala'],['stock','Atenção ao estoque',stock.filter(s=>s.quantity<=s.minimum).length,'Itens no mínimo ou abaixo dele']].filter(([m])=>can(m));
  const actions=[['orders','Nova ordem de serviço','Registre um atendimento'],['clients','Cadastrar cliente','Organize os dados de contato'],['equipment','Inventariar equipamento','Marca, série, unidade e sala']].filter(([m])=>can(m,true));
- return `<section class="hero"><div><span class="eyebrow">Sua central de operações</span><h2>Olá, ${esc(first)}.<br><span>Vamos colocar o dia em ordem.</span></h2><p>Uma visão clara dos atendimentos e dos próximos passos da Pioneiro.</p><div class="hero-meta"><span>${todayOrders.length} atendimento${todayOrders.length===1?'':'s'} hoje</span><span>Dados atualizados às ${lastSync}</span></div></div>${can('reports')?`<div class="hero-report">${icon('reports')}<strong>Transforme sua operação em resultados.</strong><span>Relatórios diários, semanais e mensais em poucos cliques.</span><button class="light-button" data-nav="reports">Gerar relatório ${icon('arrow')}</button></div>`:''}</section><section class="grid stat-grid">${stats.map(([m,title,n,caption])=>`<button class="card stat" data-nav="${m}"><div class="stat-top"><span>${title}</span><i>${icon(m)}</i></div><strong>${n}</strong><span class="stat-caption">${caption}</span></button>`).join('')}</section><section class="quick-grid">${actions.map(([m,title,caption])=>`<button class="quick-action" data-new="${m}"><i>${icon('plus')}</i><span><strong>${title}</strong><small>${caption}</small></span>${icon('arrow')}</button>`).join('')}</section><div class="dashboard-columns"><section class="card orders-card"><div class="section-heading"><div><span class="eyebrow">Rotina de atendimento</span><h2>Ordens de serviço recentes</h2></div>${can('orders')?'<button class="text-button" data-nav="orders">Ver todas</button>':''}</div>${can('orders')?list('orders',orders.slice(0,6)):'<div class="empty">Os módulos disponíveis seguem as permissões do seu acesso.</div>'}</section><section class="card operation-card"><span class="eyebrow">Atenção na operação</span><h2>Próximos passos</h2>${can('orders')?`<div class="operation-item"><i>${icon('orders')}</i><div><strong>${open.filter(o=>o.status==='Aguardando peça').length} aguardando peça</strong><p>Confira as OS que dependem de materiais.</p></div></div>`:''}${can('stock')?`<div class="operation-item"><i>${icon('stock')}</i><div><strong>${stock.filter(s=>s.quantity<=s.minimum).length} itens para reposição</strong><p>Revise o estoque antes dos atendimentos.</p></div></div>`:''}<div class="operation-note">${icon('equipment')}<p>Cada cliente tem seu próprio histórico, com equipamentos organizados por unidade e consultório.</p></div>${can('reports')?'<button class="outline-button" data-nav="reports">Abrir gerador de relatórios</button>':''}</section></div>`;
+ return `<section class="hero"><div><span class="eyebrow">Sua central de operações</span><h2>Olá, ${esc(first)}.<br><span>Vamos colocar o dia em ordem.</span></h2><p>Uma visão clara dos atendimentos e dos próximos passos da Pioneiro.</p><div class="hero-meta"><span>${todayOrders.length} atendimento${todayOrders.length===1?'':'s'} hoje</span><span>Dados atualizados às ${lastSync}</span></div></div>${can('reports')?`<div class="hero-report">${icon('reports')}<strong>Transforme sua operação em resultados.</strong><span>Relatórios diários, semanais e mensais em poucos cliques.</span><button class="light-button" data-nav="reports">Gerar relatório ${icon('arrow')}</button></div>`:''}</section><section class="grid stat-grid">${stats.map(([m,title,n,caption])=>`<button class="card stat" data-nav="${m}"><div class="stat-top"><span>${title}</span><i>${icon(m)}</i></div><strong>${n}</strong><span class="stat-caption">${caption}</span></button>`).join('')}</section><section class="quick-grid">${actions.map(([m,title,caption])=>`<button class="quick-action" data-new="${m}"><i>${icon('plus')}</i><span><strong>${title}</strong><small>${caption}</small></span>${icon('arrow')}</button>`).join('')}</section><div class="dashboard-columns"><section class="card orders-card"><div class="section-heading"><div><span class="eyebrow">Rotina de atendimento</span><h2>Ordens de serviço recentes</h2></div>${can('orders')?'<button class="text-button" data-nav="orders">Consultar por empresa</button>':''}</div>${can('orders')?'<p class="muted">Escolha uma empresa em Ordens de serviço para ver o histórico.</p>':'<div class="empty">Os módulos disponíveis seguem as permissões do seu acesso.</div>'}</section><section class="card operation-card"><span class="eyebrow">Atenção na operação</span><h2>Próximos passos</h2>${can('orders')?`<div class="operation-item"><i>${icon('orders')}</i><div><strong>${open.filter(o=>o.status==='Aguardando peça').length} aguardando peça</strong><p>Confira as OS que dependem de materiais.</p></div></div>`:''}${can('stock')?`<div class="operation-item"><i>${icon('stock')}</i><div><strong>${stock.filter(s=>s.quantity<=s.minimum).length} itens para reposição</strong><p>Revise o estoque antes dos atendimentos.</p></div></div>`:''}<div class="operation-note">${icon('equipment')}<p>Cada cliente tem seu próprio histórico, com equipamentos organizados por unidade e consultório.</p></div>${can('reports')?'<button class="outline-button" data-nav="reports">Abrir gerador de relatórios</button>':''}</section></div>`;
 }
-async function openClient(id){clientId=Number(id);clientTab='summary';view='client';await loadDocs();render();}
+async function openClient(id,tab='summary'){clientId=Number(id);clientTab=tab;view='client';await loadDocs();render();}
 async function loadDocs(){data.documents=can('documents')?await api('documents?client_id='+clientId):[];}
 function clientPage(){
  const c=data.clients.find(c=>c.id===clientId);if(!c)return '<p>Cliente não encontrado.</p>';
@@ -113,13 +123,31 @@ function myAccount(){
  dialog('Meu acesso',`<form id="account-form"><div class="account-heading"><span class="user-avatar">${esc(user.name.split(' ').map(x=>x[0]).slice(0,2).join(''))}</span><div><h3>${esc(user.name)}</h3><p class="muted">Usuário: ${esc(user.username)}</p></div></div><label for="new-password">Nova senha (mínimo de 8 caracteres)</label><input id="new-password" type="password" name="new_password" autocomplete="new-password" minlength="8" maxlength="128" required><label for="confirm-password">Confirmar nova senha</label><input id="confirm-password" type="password" autocomplete="new-password" minlength="8" required><p class="error" id="account-error"></p><div class="actions"><button class="primary">Salvar minha senha</button></div></form>`);
  $('#account-form').onsubmit=async e=>{e.preventDefault();if($('#new-password').value!==$('#confirm-password').value){$('#account-error').textContent='As senhas precisam ser iguais.';return;}e.submitter.disabled=true;try{await api('account',{method:'POST',body:{new_password:$('#new-password').value}});$('#modal').close();toast('Sua senha foi alterada. Este dispositivo continua conectado.');}catch(err){$('#account-error').textContent=err.message;}finally{e.submitter.disabled=false;}};
 }
+function listingRows(kind){
+ const rows=data[kind]||[];
+ if(!(kind in companyFilters))return rows;
+ return rows.filter(row=>String(row.client_id)===companyFilters[kind]);
+}
+function modulePage(kind){
+ const scoped=kind in companyFilters;
+ const selector=scoped?`<div><label for="company-filter">Empresa</label>
+  <select id="company-filter"><option value="">Selecione uma empresa</option>
+  ${(data.clients||[]).map(client=>`<option value="${client.id}" ${String(client.id)===companyFilters[kind]?'selected':''}>${esc(client.name)}</option>`).join('')}</select></div>`:'';
+ const help={stock:'Peças e materiais da Pioneiro. Registre entradas, saídas e saldo para os atendimentos.',
+  sales_inventory:'Produtos destinados à venda, com custo, preço, fornecedor e garantia.'};
+ return `<div class="card module-card"><h2>${labels[kind]}</h2>
+ ${help[kind]?`<p class="muted">${help[kind]}</p>`:''}<div class="list-tools">${selector}
+ <input class="search" id="search" aria-label="Buscar registros" placeholder="Buscar neste módulo." ${scoped&&!companyFilters[kind]?'disabled':''}></div>
+ <div id="listing">${scoped&&!companyFilters[kind]?'<p class="empty">Escolha a empresa para ver os registros.</p>':list(kind,listingRows(kind))}</div>
+ ${scoped&&companyFilters[kind]?'<button id="company-central">Abrir aba da empresa</button>':''}</div>`;
+}
 function render(){
- const nav=Object.keys(labels).filter(k=>k==='dashboard'||(k==='users'?user.role==='admin':can(k)));
- const groups=[['OPERAÇÃO',['dashboard','orders','clients','equipment','stock']],['DOCUMENTOS',['purchase_orders','preventive','withdrawals','sales_inventory']],['GESTÃO',['reports','finance','employees']],['ADMINISTRAÇÃO',['users','trash']]];
+ const nav=Object.keys(labels).filter(k=>k==='dashboard'||can(k));
+ const groups=[['OPERAÇÃO',['dashboard','orders','clients','equipment','stock']],['DOCUMENTOS',['purchase_orders','preventive','withdrawals','sales_inventory']],['GESTÃO',['reports','finance','employees']],['ADMINISTRAÇÃO',['users','trash','system']]];
  const navigation=groups.map(([label,items])=>{items=items.filter(k=>nav.includes(k));return items.length?`<div class="nav-group"><span>${label}</span>${items.map(k=>`<button data-nav="${k}" class="${view===k||(view==='client'&&k==='clients')?'active':''}">${icon(k)}<span>${labels[k]}</span></button>`).join('')}</div>`:'';}).join('');
- let content=view==='dashboard'?dashboard():view==='client'?clientPage():view==='reports'?reportsPage():view==='users'?usersPage():view==='trash'?trashPage():`<div class="card module-card"><div class="list-tools"><h2>${labels[view]}</h2><input class="search" id="search" aria-label="Buscar registros" placeholder="Buscar neste módulo…"></div><div id="listing">${list(view)}</div></div>`;
+ let content=view==='dashboard'?dashboard():view==='client'?clientPage():view==='reports'?reportsPage():view==='users'?usersPage():view==='trash'?trashPage():view==='system'?systemPage():modulePage(view);
  const initials=user.name.split(' ').map(x=>x[0]).slice(0,2).join('');
- $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.1</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
+ $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.5</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
  bind();
 }
 const FIELDS={purchase_orders:[],preventive:[],withdrawals:[],sales_inventory:[],
@@ -134,7 +162,7 @@ const FIELDS={purchase_orders:[],preventive:[],withdrawals:[],sales_inventory:[]
 function dialog(title,html){$('#modal').classList.remove('business-modal','document-modal');$('#modal').innerHTML=`<div class="row"><h2>${esc(title)}</h2><button id="close-modal" aria-label="Fechar">×</button></div>${html}`;$('#close-modal').onclick=()=>$('#modal').close();$('#modal').showModal();}
 function form(kind,r={},options={}){
  if(BUSINESS[kind])return openBusinessForm(kind,r);
- const defaults={date:today(),client_id:view==='client'?clientId:'',minimum:0};r={...defaults,...r};
+ const defaults={date:today(),client_id:view==='client'?clientId:(companyFilters[kind]||''),minimum:0};r={...defaults,...r};
  const fields=FIELDS[kind].map(([key,label,type='text',required])=>{
   const value=r[key]??'', attrs=`id="field-${key}" name="${key}" ${required?'required':''}`;
   let input='';
@@ -176,6 +204,8 @@ function form(kind,r={},options={}){
   event.preventDefault();
   if(submitting||photoEditor?.busy)return;
   submitting=submit.disabled=true;
+  const saveLabel=submit.textContent;
+  submit.textContent=newOrder?'Salvando OS…':'Salvando…';
   photoEditor?.setBusy(true);
   error.textContent='';
   const modal=$('#modal'),close=$('#close-modal');
@@ -184,6 +214,7 @@ function form(kind,r={},options={}){
   modal.addEventListener('cancel',preventClose);
   let saved;
   try{
+   await reviewFormText(panel);
    const body=readFields();
    if(kind==='orders'&&body.equipment_id){
     const eq=data.equipment?.find(x=>x.id===Number(body.equipment_id));
@@ -211,6 +242,7 @@ function form(kind,r={},options={}){
    close.disabled=false;
    if(!saved){
     submitting=submit.disabled=false;
+    submit.textContent=saveLabel;
     photoEditor?.setBusy(false);
    }
   }
@@ -226,19 +258,58 @@ function form(kind,r={},options={}){
  };
 }
 function showOS(id){return printServiceOrder(data.orders.find(x=>x.id===id));}
-function usersPage(){return `<div class="card"><div class="row"><h2>Logins e permissões</h2><div class="actions"><button id="edit-permissions">Ajustar permissões</button><button class="primary" id="new-user">+ Criar acesso</button></div></div><p class="muted">Cada pessoa usa seu próprio login. O acesso financeiro depende de permissão explícita.</p><div id="users-list"></div></div>`;}
+function usersPage(){return `<div class="card"><div class="row"><h2>Logins e permissões</h2><div class="actions">${isTI()?'<button id="edit-permissions">Ajustar permissões</button><button class="primary" id="new-user">+ Criar acesso</button>':''}</div></div><p class="muted">Cada pessoa usa seu próprio login. O acesso financeiro depende de permissão explícita.</p><div id="users-list"></div></div>`;}
 async function editPermissions(){
- const users=(await api('users')).filter(u=>u.role!=='admin');
+ const users=(await api('users')).filter(u=>u.role!=='ti');
  if(!users.length){toast('Crie primeiro um acesso da equipe.');return;}
- const modules=Object.keys(labels).filter(m=>!['dashboard','users','trash'].includes(m)).concat('documents');
- dialog('Permissões de acesso',`<form id="permission-form"><label for="permission-user">Funcionário</label><select id="permission-user">${users.map(u=>`<option value="${u.id}">${esc(u.name)} · ${esc(u.username)}</option>`).join('')}</select><h3>Módulos liberados</h3><div class="permissions"><strong>Módulo</strong><strong>Ler</strong><strong>Gravar</strong>${modules.map(m=>`<span>${labels[m]||'Documentos'}</span><input type="checkbox" aria-label="Ler ${m}" data-perm="${m}" value="read"><input type="checkbox" aria-label="Gravar ${m}" data-perm="${m}" value="write">`).join('')}</div><p class="muted">Alterar permissões encerra as sessões desse usuário. Ele deverá entrar novamente.</p><div class="actions"><button class="primary">Salvar permissões</button></div></form>`);
+ const modules=Object.keys(labels).filter(m=>!['dashboard','users','trash','system'].includes(m)).concat('documents','access_control');
+ dialog('Permissões de acesso',`<form id="permission-form"><label for="permission-user">Funcionário</label><select id="permission-user">${users.map(u=>`<option value="${u.id}">${esc(u.name)} · ${esc(u.username)}</option>`).join('')}</select><h3>Módulos liberados</h3><div class="permissions"><strong>Módulo</strong><strong>Ler</strong><strong>Gravar</strong>${modules.map(m=>`<span>${labels[m]||(m==='access_control'?'Revogar ou excluir acessos':'Documentos')}</span><input type="checkbox" aria-label="Ler ${m}" data-perm="${m}" value="read"><input type="checkbox" aria-label="Gravar ${m}" data-perm="${m}" value="write">`).join('')}</div><p class="muted">Alterar permissões encerra as sessões desse usuário. Ele deverá entrar novamente.</p><div class="actions"><button class="primary">Salvar permissões</button></div></form>`);
  const load=()=>{const u=users.find(u=>u.id===Number($('#permission-user').value));document.querySelectorAll('[data-perm]').forEach(x=>x.checked=(u.permissions[x.dataset.perm]||[]).includes(x.value));};$('#permission-user').onchange=load;load();
  $('#permission-form').onsubmit=guard(async e=>{e.preventDefault();const permissions={};document.querySelectorAll('[data-perm]:checked').forEach(x=>(permissions[x.dataset.perm]||=[]).push(x.value));for(const p of Object.values(permissions))if(p.includes('write')&&!p.includes('read'))p.push('read');if(permissions.orders||permissions.equipment)permissions.clients||=['read'];if(permissions.reports){permissions.orders||=['read'];permissions.clients||=['read'];}fixBusinessPermissions(permissions);await api('users/'+$('#permission-user').value,{method:'PUT',body:{permissions}});$('#modal').close();toast('Permissões atualizadas.');});
 }
-async function loadUsers(){const users=await api('users');$('#users-list').innerHTML=table(['Nome','Usuário','Perfil','Situação',''],users.map(u=>[esc(u.name),esc(u.username),u.role==='admin'?'Administrador':'Equipe',u.active?'Ativo':'Inativo',u.id!==user.id?`<button data-active="${u.id}" data-value="${u.active?0:1}">${u.active?'Desativar':'Ativar'}</button> <button data-reset="${u.id}">Redefinir senha</button>`:'Seu acesso']));document.querySelectorAll('[data-active]').forEach(b=>b.onclick=guard(async()=>{await api('users/'+b.dataset.active,{method:'PUT',body:{active:Number(b.dataset.value)}});await loadUsers();}));document.querySelectorAll('[data-reset]').forEach(b=>b.onclick=()=>{dialog('Redefinir senha','<form id="reset-form"><label for="reset-password">Nova senha (mínimo 8 caracteres)</label><input id="reset-password" type="password" autocomplete="new-password" required minlength="8"><div class="actions"><button class="primary">Salvar senha</button></div></form>');$('#reset-form').onsubmit=guard(async e=>{e.preventDefault();await api('users/'+b.dataset.reset,{method:'PUT',body:{password:$('#reset-password').value}});$('#modal').close();toast('Senha alterada. As sessões anteriores foram encerradas.');});});}
+async function loadUsers(){
+ const users=await api('users'),list=$('#users-list');
+ if(!list)return;
+ const writable=can('users',true);
+ list.innerHTML=table(['Nome','Usuário','Perfil','Situação','Ações'],users.map(account=>{
+  const allow=writable&&account.role!=='ti'&&account.id!==user.id;
+  return [esc(account.name),esc(account.username),{ti:'ADM/TI',admin:'Administrador',staff:'Equipe'}[account.role],
+   account.active?'Ativo':'Inativo',allow?`<div class="row-actions">
+   <button data-access="active" data-id="${account.id}">${account.active?'Bloquear acesso':'Liberar acesso'}</button>
+   <button data-access="password" data-id="${account.id}">Redefinir senha</button>
+   <button data-access="revoke" data-id="${account.id}">Encerrar sessões</button>
+   <button data-access="delete" data-id="${account.id}" class="danger-text">Excluir conta</button>
+   </div>`:''];
+ }));
+ list.querySelectorAll('[data-access]').forEach(button=>button.onclick=()=>{
+  const account=users.find(entry=>entry.id===Number(button.dataset.id));
+  const action=button.dataset.access;
+  if(action==='password'){
+   dialog('Redefinir senha','<form id="reset-form"><label for="reset-password">Nova senha</label><input id="reset-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required><div class="actions"><button class="primary">Salvar senha</button></div></form>');
+   $('#reset-form').onsubmit=guard(async event=>{
+    event.preventDefault();
+    event.submitter.disabled=true;
+    try{
+     await api('users/'+account.id,{method:'PUT',body:{password:$('#reset-password').value}});
+     $('#modal').close();toast('Senha redefinida. As sessões anteriores foram encerradas.');
+    }finally{event.submitter.disabled=false;}
+   });
+   return;
+  }
+  const labels={active:account.active?'Bloquear acesso':'Liberar acesso',revoke:'Encerrar sessões',delete:'Excluir conta'};
+  const detail={active:account.active?'Encerra as sessões e impede um novo login.':'Permite que a pessoa volte a entrar.',
+   revoke:'Encerra as sessões abertas. A pessoa ainda pode entrar novamente.',delete:'Remove esse login da lista e bloqueia novas entradas. O histórico de autoria será preservado.'};
+  confirmSystemAction(labels[action],`${esc(account.name)}. ${detail[action]}`,async()=>{
+   const url='users/'+account.id;
+   if(action==='active')await api(url,{method:'PUT',body:{active:account.active?0:1}});
+   if(action==='revoke')await api(url+'/revoke',{method:'POST'});
+   if(action==='delete')await api(url,{method:'DELETE'});
+  },loadUsers);
+ });
+}
 function newUser(){
- const modules=Object.keys(labels).filter(m=>!['dashboard','users','trash'].includes(m)).concat('documents');
- dialog('Criar acesso individual',`<form id="user-form"><div class="form-grid"><div><label for="u-name">Nome</label><input id="u-name" name="name" required></div><div><label for="u-username">Usuário</label><input id="u-username" name="username" autocomplete="off" required></div><div><label for="u-password">Senha (mínimo 8 caracteres)</label><input id="u-password" type="password" name="password" autocomplete="new-password" minlength="8" required></div><div><label for="u-role">Perfil</label><select id="u-role" name="role"><option value="staff">Equipe — acesso por módulo</option><option value="admin">Administrador — acesso total</option></select></div><div><label for="u-employee">Vincular funcionário</label><select id="u-employee" name="employee_id"><option value="">Sem vínculo</option>${(data.employees||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div></div><h3>Permissões para a equipe</h3><div class="permissions"><strong>Módulo</strong><strong>Ler</strong><strong>Gravar</strong>${modules.map(m=>`<span>${labels[m]||'Documentos'}</span><input type="checkbox" aria-label="Ler ${labels[m]||m}" data-perm="${m}" value="read"><input type="checkbox" aria-label="Gravar ${labels[m]||m}" data-perm="${m}" value="write">`).join('')}</div><p class="muted">Inventário e OS precisam de leitura em Clientes. Relatórios precisam de leitura em OS. Documentos fiscais também exigem Financeiro.</p><p class="error" id="user-error"></p><div class="actions"><button class="primary">Criar acesso</button></div></form>`);
+ const modules=Object.keys(labels).filter(m=>!['dashboard','users','trash','system'].includes(m)).concat('documents','access_control');
+ dialog('Criar acesso individual',`<form id="user-form"><div class="form-grid"><div><label for="u-name">Nome</label><input id="u-name" name="name" required></div><div><label for="u-username">Usuário</label><input id="u-username" name="username" autocomplete="off" required></div><div><label for="u-password">Senha (mínimo 8 caracteres)</label><input id="u-password" type="password" name="password" autocomplete="new-password" minlength="8" required></div><div><label for="u-role">Perfil</label><select id="u-role" name="role"><option value="staff">Equipe — acesso por módulo</option><option value="admin">Administrador — acesso total</option></select></div><div><label for="u-employee">Vincular funcionário</label><select id="u-employee" name="employee_id"><option value="">Sem vínculo</option>${(data.employees||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div></div><h3>Permissões para a equipe</h3><div class="permissions"><strong>Módulo</strong><strong>Ler</strong><strong>Gravar</strong>${modules.map(m=>`<span>${labels[m]||(m==='access_control'?'Revogar ou excluir acessos':'Documentos')}</span><input type="checkbox" aria-label="Ler ${labels[m]||m}" data-perm="${m}" value="read"><input type="checkbox" aria-label="Gravar ${labels[m]||m}" data-perm="${m}" value="write">`).join('')}</div><p class="muted">Inventário e OS precisam de leitura em Clientes. Relatórios precisam de leitura em OS. Documentos fiscais também exigem Financeiro.</p><p class="error" id="user-error"></p><div class="actions"><button class="primary">Criar acesso</button></div></form>`);
  $('#user-form').onsubmit=async e=>{e.preventDefault();e.submitter.disabled=true;try{const body=Object.fromEntries(new FormData(e.target));body.permissions={};document.querySelectorAll('[data-perm]:checked').forEach(x=>{(body.permissions[x.dataset.perm]||=[]).push(x.value);});for(const p of Object.values(body.permissions))if(p.includes('write')&&!p.includes('read'))p.push('read');if(body.permissions.orders||body.permissions.equipment)body.permissions.clients||=['read'];if(body.permissions.reports){body.permissions.orders||=['read'];body.permissions.clients||=['read'];}fixBusinessPermissions(body.permissions);await api('users',{method:'POST',body});$('#modal').close();await loadUsers();toast('Acesso criado.');}catch(err){$('#user-error').textContent=err.message;}finally{e.submitter.disabled=false;}};
 }
 function bindOrderPhotoButtons(scope=document){
@@ -258,7 +329,12 @@ function bind(){
  $('#my-account').onclick=myAccount;
  $('#logout').onclick=guard(async()=>{await api('logout',{method:'POST'});token='';user=null;data={};report=null;view='dashboard';sessionStorage.removeItem('pioneiro_token');localStorage.removeItem('pioneiro_token');login();});
  $('#install').onclick=guard(async()=>{await installPrompt.prompt();installPrompt=null;$('#install').hidden=true;});
- if($('#search'))$('#search').oninput=e=>{const q=e.target.value.toLocaleLowerCase('pt-BR');$('#listing').innerHTML=list(view,(data[view]||[]).filter(r=>Object.values(r).join(' ').toLocaleLowerCase('pt-BR').includes(q)));bindListing();};
+ const selector=$('#company-filter');
+ if(selector)selector.onchange=()=>{companyFilters[view]=selector.value;render();};
+ if($('#company-central'))$('#company-central').onclick=guard(()=>openClient(companyFilters[view],view));
+ bindTheme();
+ if(view==='system')bindSystemPage();
+ if($('#search'))$('#search').oninput=e=>{const q=e.target.value.toLocaleLowerCase('pt-BR');$('#listing').innerHTML=list(view,listingRows(view).filter(r=>Object.values(r).join(' ').toLocaleLowerCase('pt-BR').includes(q)));bindListing();};
  if($('#upload-form')){let uploadKey=crypto.randomUUID();$('#upload-file').onchange=()=>uploadKey=crypto.randomUUID();$('#category').onchange=()=>uploadKey=crypto.randomUUID();$('#upload-form').onsubmit=async e=>{e.preventDefault();e.submitter.disabled=true;try{const file=$('#upload-file').files[0];if(!file||file.size>15*1024*1024)throw Error('Selecione um arquivo de até 15 MB.');await api('documents/upload',{method:'POST',body:file,headers:{'Content-Type':file.type,'X-File-Name':encodeURIComponent(file.name),'X-Client-Id':String(clientId),'X-Category':$('#category').value,'Idempotency-Key':uploadKey}});await loadDocs();render();toast('Documento guardado.');}catch(err){toast(err.message);e.submitter.disabled=false;}};}
 
  if($('#report-form'))$('#report-form').onsubmit=async e=>{e.preventDefault();reportDraft=Object.fromEntries(new FormData(e.target));if(reportDraft.start>reportDraft.end){toast('A data inicial precisa ser anterior à data final.');return;}const btn=$('#report-form button[type="submit"]');btn.disabled=true;try{const result=await api('reports?'+new URLSearchParams(reportDraft));report={...result,kind:result.kind||reportDraft.kind};render();$('.report-document')?.scrollIntoView({behavior:'smooth',block:'start'});}catch(err){toast(err.message);}finally{btn.disabled=false;}};
@@ -266,9 +342,16 @@ function bind(){
  if($('#export-csv'))$('#export-csv').onclick=exportReport;
  if($('#print'))$('#print').onclick=guard(previewReport);
  bindBusinessActions();
- if(view==='users'){guard(loadUsers)();$('#new-user').onclick=newUser;$('#edit-permissions').onclick=guard(editPermissions);}
+ if(view==='users'){guard(loadUsers)();if($('#new-user'))$('#new-user').onclick=newUser;if($('#edit-permissions'))$('#edit-permissions').onclick=guard(editPermissions);}
 }
 function bindListing(){bindBusinessActions();bindOrderPhotoButtons($('#listing'));document.querySelectorAll('#listing [data-client]').forEach(b=>b.onclick=guard(()=>openClient(b.dataset.client)));document.querySelectorAll('#listing [data-edit]').forEach(b=>b.onclick=()=>form(b.dataset.edit,data[b.dataset.edit].find(r=>r.id===Number(b.dataset.id))));document.querySelectorAll('#listing [data-os]').forEach(b=>b.onclick=guard(()=>showOS(Number(b.dataset.os))));document.querySelectorAll('#listing [data-move]').forEach(b=>b.onclick=()=>form('movements',{stock_id:b.dataset.move}));}
+document.addEventListener('invalid',event=>{
+ const form=event.target.form;
+ if(form?.id==='record-form'){
+  const error=form.querySelector('#form-error');
+  if(error)error.textContent='Confira os campos destacados antes de salvar.';
+ }
+},true);
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if($('#install'))$('#install').hidden=false;});
 window.addEventListener('offline',()=>toast('Sem conexão. Reconecte para consultar e salvar dados atualizados.'));
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

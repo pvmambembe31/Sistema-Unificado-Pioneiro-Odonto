@@ -81,6 +81,20 @@ class InstallerTest(unittest.TestCase):
      self.assertNotIn('Instalar-Pioneiro.bat',z.namelist())
      self.assertIn(b'--recover',z.read('Recuperar-Acessos.bat'))
    finally:builder.OUT=original
+ def test_provisions_ti_without_resetting_existing_password(self):
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as temporary:
+   app=module('installer_ti_app',ROOT/'server/app.py')
+   app.DATA=Path(temporary);app.init()
+   with patch.object(installer.getpass,'getpass',side_effect=['senha-escolhida','senha-escolhida']) as prompt:
+    installer.configure_technical_admin(app)
+    installer.configure_technical_admin(app)
+    self.assertEqual(prompt.call_count,2)
+   with app.db() as c:
+    account=c.execute("SELECT role,password FROM users WHERE username='adm/ti'").fetchone()
+    self.assertEqual(account['role'],'ti')
+    self.assertTrue(app.check_password('senha-escolhida',account['password']))
+
  def test_migrates_initial_admins_with_short_passwords_once(self):
   from unittest.mock import patch
   with tempfile.TemporaryDirectory() as temporary:

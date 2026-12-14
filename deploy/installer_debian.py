@@ -1,5 +1,6 @@
 """Instalador autocontido. Executado pelo usuario com sudo no Debian."""
 import hashlib
+import getpass
 from http.client import HTTPException
 import importlib.util
 import io
@@ -199,7 +200,7 @@ def configure_administrators(app,private,uid,gid):
  changed=[]
  try:
   with app.db() as c:
-   has_admin=c.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0]
+   has_admin=c.execute("SELECT COUNT(*) FROM users WHERE role IN ('admin','ti') AND active=1").fetchone()[0]
    definitions=[('rachel','paulovictor','Paulo Victor'),('diretor','flavio','Flávio')]
    for old,username,name in definitions:
     source=c.execute("SELECT * FROM users WHERE username=? AND role='admin'",(old,)).fetchone() if has_admin else None
@@ -222,6 +223,19 @@ def configure_administrators(app,private,uid,gid):
    else:file.write_bytes(previous)
   raise
  return changed
+
+def configure_technical_admin(app):
+ with app.db() as c:
+  existing=c.execute("SELECT role FROM users WHERE username='adm/ti'").fetchone()
+  if existing:
+   if existing['role']!='ti':raise RuntimeError('O nome adm/ti já pertence a outra conta.')
+   return
+ print('Escolha a senha do novo acesso ADM/TI. Ela nao aparece na tela.',flush=True)
+ first=getpass.getpass('Senha do ADM/TI: ')
+ if not 8<=len(first)<=128 or first!=getpass.getpass('Confirme a senha do ADM/TI: '):
+  raise RuntimeError('As senhas devem ser iguais e conter pelo menos 8 caracteres.')
+ with app.db() as c:
+  c.execute("INSERT INTO users(username,name,password,role,permissions) VALUES('adm/ti','ADM/TI',?,'ti','{}')",(app.password_hash(first),))
 
 def main():
  if sys.platform!='linux' or os.geteuid()!=0:raise RuntimeError('Este pacote precisa ser executado no Debian com autorizacao administrativa.')
@@ -286,6 +300,7 @@ def main():
  print('[3/7] Preparando os acessos de Paulo Victor e Flavio.',flush=True)
  private=prepare_private_directory(caller.pw_dir,caller.pw_uid,caller.pw_gid)
  accounts=configure_administrators(app,private,caller.pw_uid,caller.pw_gid)
+ configure_technical_admin(app)
  for path in STATE.rglob('*'):
   if path.is_symlink():raise RuntimeError('Vinculo inesperado no diretorio de dados.')
   os.chown(path,service_user.pw_uid,service_user.pw_gid);path.chmod(0o700 if path.is_dir() else 0o600)

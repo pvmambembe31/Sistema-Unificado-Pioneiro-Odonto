@@ -158,12 +158,13 @@ async function editOrderPhotos(id) {
   panel.onsubmit = async event => {
     event.preventDefault();
     if (!writable || editor.busy) return;
-    const payload = JSON.stringify(photos);
-    if (lastPayload && payload !== lastPayload) requestKey = crypto.randomUUID();
-    lastPayload = payload;
     editor.setBusy(true);
     error.textContent = '';
     try {
+      await reviewFormText(panel);
+      const payload = JSON.stringify(photos);
+      if (lastPayload && payload !== lastPayload) requestKey = crypto.randomUUID();
+      lastPayload = payload;
       const saved = await api(`orders/${id}/photos`, {
         method: 'PUT', body: { photos },
         headers: { 'Idempotency-Key': requestKey, 'If-Match': String(order.version) }
