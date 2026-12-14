@@ -237,6 +237,16 @@ def configure_technical_admin(app):
  with app.db() as c:
   c.execute("INSERT INTO users(username,name,password,role,permissions) VALUES('adm/ti','ADM/TI',?,'ti','{}')",(app.password_hash(first),))
 
+def initialize_app(release):
+ server=release/'server'
+ spec=importlib.util.spec_from_file_location('pioneiro_installed',server/'app.py')
+ app=importlib.util.module_from_spec(spec)
+ sys.path.insert(0,str(server))
+ try:spec.loader.exec_module(app)
+ finally:sys.path.pop(0)
+ app.init()
+ return app
+
 def main():
  if sys.platform!='linux' or os.geteuid()!=0:raise RuntimeError('Este pacote precisa ser executado no Debian com autorizacao administrativa.')
  if sys.version_info<(3,11):raise RuntimeError('O servidor precisa de Python 3.11 ou superior. Nenhuma atualizacao automatica do sistema foi feita.')
@@ -296,7 +306,7 @@ def main():
   finally:source.close();target.close()
   os.chown(backup,service_user.pw_uid,service_user.pw_gid)
  os.environ['HUB_DATA']=str(STATE)
- spec=importlib.util.spec_from_file_location('pioneiro_installed',release/'server/app.py');app=importlib.util.module_from_spec(spec);spec.loader.exec_module(app);app.init()
+ app=initialize_app(release)
  print('[3/7] Preparando os acessos de Paulo Victor e Flavio.',flush=True)
  private=prepare_private_directory(caller.pw_dir,caller.pw_uid,caller.pw_gid)
  accounts=configure_administrators(app,private,caller.pw_uid,caller.pw_gid)

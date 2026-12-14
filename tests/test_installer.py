@@ -13,6 +13,13 @@ installer=module('debian_installer',ROOT/'deploy/installer_debian.py')
 builder=module('package_builder',ROOT/'deploy/build_installer.py')
 
 class InstallerTest(unittest.TestCase):
+ def test_initializes_release_with_finance_module(self):
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as directory,patch.dict(installer.os.environ,{'HUB_DATA':directory}):
+   app=installer.initialize_app(ROOT)
+   self.assertTrue((Path(directory)/'hub.sqlite3').is_file())
+   self.assertEqual(app.ledger_summary([], '2026-12-01', '2026-12-31', '2026-12-14')['totals']['result'],0)
+
  def test_preserves_existing_funnel_applications(self):
   config={'TCP':{'443':{'HTTPS':True}},'Web':{'debian.example.ts.net:443':{'Handlers':{'/':{'Proxy':'http://127.0.0.1:43127'},'/tellmeyou':{'Proxy':'http://127.0.0.1:43128'}}}}}
   before=json.dumps(config,sort_keys=True)

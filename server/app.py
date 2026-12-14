@@ -24,6 +24,9 @@ from urllib.parse import parse_qs, unquote, urlencode
 from urllib.request import build_opener, ProxyHandler
 from wsgiref.simple_server import make_server, WSGIServer
 from socketserver import ThreadingMixIn
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from finance import ledger_summary, validate_entry
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get('HUB_DATA', ROOT / 'data')).resolve()
@@ -38,7 +41,8 @@ FIELDS = {
  'orders': {'client_id','equipment_id','equipment_name','brand','model','serial','unit','room','technician','date','type','issue','condition','services','notes','status'},
  'stock': {'name','sku','unit','minimum'},
  'movements': {'stock_id','quantity','reason','order_id'},
- 'finance': {'client_id','description','date','amount_cents','type','status'},
+ 'finance': {'client_id','description','date','amount_cents','type','status','category',
+             'equipment','cost_cents','due_date','settled_date','counterparty','reference'},
  'employees': {'name','email','phone','job','active'},
 }
 for _kind in FORM_KINDS:FIELDS[_kind]={'client_id','date','responsible','technician','unit','room','department','supplier','equipment_name','return_date','urgency','notes','status','items'}
@@ -121,6 +125,17 @@ def get_record(c, rid, kind):
  if not r: raise APIError(422,'Registro relacionado não encontrado: '+kind)
  return record(r)
 
+def financial_period(c, start, end, scope=''):
+ entries = []
+ for row in c.execute("SELECT * FROM records WHERE kind='finance' AND deleted_at IS NULL"):
+  entry = record(row)
+  if not scope or (scope == 'internal' and not entry.get('client_id')) or str(entry.get('client_id')) == scope:
+   entries.append(entry)
+ try: local_tz = ZoneInfo('America/Sao_Paulo')
+ except ZoneInfoNotFoundError: local_tz = dt.timezone(dt.timedelta(hours=-3))
+ today = dt.datetime.now(local_tz).date().isoformat()
+ return ledger_summary(entries, start, end, today)
+
 def validate(c,kind,body):
  if kind in FORM_KINDS:return validate_form(c,kind,body)
  if set(body)-FIELDS[kind]: raise APIError(422,'Campos não reconhecidos.')
@@ -139,10 +154,9 @@ def validate(c,kind,body):
   except (ValueError,TypeError): raise APIError(422,'Data inválida.')
  if kind=='orders' and d['status'] not in ORDER_STATUSES: raise APIError(422,'Situação de OS inválida.')
  if kind=='finance':
-  if d['type'] not in ['Receita','Despesa'] or d['status'] not in ['Pendente','Pago']: raise APIError(422,'Lançamento inválido.')
-  try: d['amount_cents']=int(d['amount_cents'])
-  except (ValueError,TypeError): raise APIError(422,'Valor inválido.')
-  if not 0<d['amount_cents']<10**12: raise APIError(422,'Informe valor positivo.')
+  try: validate_entry(d)
+  except ValueError as error: raise APIError(422,str(error))
+  d['date']=dt.date.fromisoformat(d['date']).isoformat()
  if kind in ('stock','movements'):
   key='minimum' if kind=='stock' else 'quantity'
   try: d[key]=int(d.get(key,0))
@@ -718,6 +732,19 @@ def app(environ,start_response):
    if path=='/api/audit' and method=='GET':
     require_ti(u)
     return send(200,[dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 200')])
+   if path=='/api/finance/overview' and method=='GET':
+    require(u,'finance')
+    query=parse_qs(environ.get('QUERY_STRING',''))
+    try:
+     start=dt.date.fromisoformat(query.get('start',[''])[0]).isoformat()
+     end=dt.date.fromisoformat(query.get('end',[''])[0]).isoformat()
+    except ValueError: raise APIError(422,'Informe um período válido.')
+    if start>end: raise APIError(422,'A data inicial deve ser anterior ou igual à final.')
+    scope=query.get('scope',[''])[0]
+    if scope and scope!='internal':scope=str(get_record(c,int(scope),'clients')['id'])
+    clients=[{'id':row['id'],'name':json.loads(row['data'])['name']} for row in c.execute(
+     "SELECT id,data FROM records WHERE kind='clients' AND deleted_at IS NULL")]
+    return send(200,{'clients':clients,**financial_period(c,start,end,scope)})
    if path=='/api/reports' and method=='GET':
     require(u,'reports')
     query=parse_qs(environ.get('QUERY_STRING',''));start=query.get('start',[''])[0];end=query.get('end',[''])[0]
@@ -740,10 +767,11 @@ def app(environ,start_response):
      result['stock']=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='stock' AND deleted_at IS NULL")]
      for item in result['stock']:item['quantity']=sum(m['quantity'] for m in movements if m['stock_id']==item['id'])
     if permitted(u,'finance'):
-     entries=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='finance' AND deleted_at IS NULL") if start<=json.loads(r['data'])['date']<=end and selected(json.loads(r['data']))]
-     result['finance']=entries
-     result['received_cents']=sum(e['amount_cents'] for e in entries if e['type']=='Receita' and e['status']=='Pago')
-     result['paid_cents']=sum(e['amount_cents'] for e in entries if e['type']=='Despesa' and e['status']=='Pago')
+     ledger=financial_period(c,start,end,str(client_id) if client_id else '')
+     result['finance']=ledger['entries']
+     result['finance_totals']=ledger['totals']
+     result['received_cents']=ledger['totals']['received']
+     result['paid_cents']=ledger['totals']['paid']
     return send(200,result)
    if path=='/api/documents/upload' and method=='POST':
     require(u,'documents',True)

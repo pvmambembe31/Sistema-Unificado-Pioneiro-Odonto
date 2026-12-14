@@ -79,6 +79,34 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.locator('nav [data-nav="reports"]').click();await page.locator('[data-period="month"]').click();await page.locator('.report-document').waitFor();
   const downloadWait=page.waitForEvent('download');await page.locator('#export-csv').click();const download=await downloadWait;assert.match(download.suggestedFilename(),/Pioneiro-orders/);
   await page.locator('#kind').selectOption('equipment');await page.locator('#report-form button[type="submit"]').click();await page.locator('.report-document h2').filter({hasText:'Inventário dos clientes'}).waitFor();assert.match(await page.locator('.report-document').innerText(),/ABC123/);
+  await page.locator('nav [data-nav="clients"]').click();
+  await page.locator('[data-client]').click();
+  await page.locator('[data-tab="finance"]').click();
+  await page.locator('#finance-new').click();
+  assert.equal(await page.locator('#field-client_id').inputValue(),String(savedOrder.client_id));
+  await page.locator('#field-category').selectOption('equipment_sale');
+  for(const [field,value] of Object.entries({description:'Venda de compressor',equipment:'Compressor A',amount_cents:'1800',cost_cents:'1200'}))await page.locator('#field-'+field).fill(value);
+  await page.getByRole('button',{name:'Salvar registro',exact:true}).click();
+  await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[data-finance-tab="results"]').click();
+  await page.getByRole('heading',{name:'Compras e margem por equipamento'}).waitFor();
+  assert.match(await page.getByRole('row').filter({has:page.getByRole('cell',{name:'Compressor A',exact:true})}).innerText(),/600,00.*33,3%/);
+  await page.locator('[data-finance-tab="cash"]').click();
+  await page.getByRole('button',{name:'Editar',exact:true}).click();
+  await page.locator('#field-status').selectOption('Pago');
+  await page.locator('#field-settled_date').fill(await page.locator('#field-date').inputValue());
+  await page.getByRole('button',{name:'Salvar registro',exact:true}).click();
+  await page.locator('#modal').waitFor({state:'hidden'});
+  await page.getByRole('cell',{name:'Recebido',exact:true}).waitFor();
+  await page.locator('nav [data-nav="finance"]').click();
+  await page.locator('[data-finance-tab="overview"]').click();
+  await page.locator('[data-finance-company]').click();
+  assert.equal(await page.locator('#finance-scope').inputValue(),String(savedOrder.client_id));
+  await page.setViewportSize({width:390,height:844});
+  const financeOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth&&
+   [...document.querySelectorAll('.finance-panel, .finance-panel *')].filter(el=>el.getBoundingClientRect().right>innerWidth&&!el.closest('table')).map(el=>el.id||el.className||el.tagName));
+  assert.equal(financeOverflow,false,JSON.stringify(financeOverflow));
+  await page.setViewportSize({width:1440,height:1000});
   await page.locator('nav [data-nav="users"]').click();await page.locator('#new-user').click();await page.locator('#u-name').fill('Técnico teste');await page.locator('#u-username').fill('tech');await page.locator('#u-password').fill(password);await page.locator('[data-perm="orders"][value="write"]').check();await page.getByRole('button',{name:'Criar acesso',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('cell',{name:'Técnico teste',exact:true}).waitFor();
   await page.locator('nav [data-nav="system"]').click();
   await page.locator('#order-counter-company').selectOption(String(savedOrder.client_id));
@@ -99,6 +127,6 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.locator('#logout').click();await page.locator('#username').fill('tech');await page.locator('#password').fill(password);await page.getByRole('button',{name:'Entrar no HUB',exact:true}).click();await page.locator('nav [data-nav="orders"]').waitFor();assert.equal(await page.locator('nav [data-nav="finance"]').count(),0);assert.equal(await page.locator('nav [data-nav="users"]').count(),0);
   await page.setViewportSize({width:390,height:844});await page.locator('nav [data-nav="orders"]').click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.locator('#refresh').click();await page.getByText('Dados atualizados.',{exact:true}).waitFor();assert.deepEqual(errors,[]);
-  console.log('E2E OK: login, cliente, equipamento/sala, OS, estoque, relatório, acesso restrito, celular e atualização.');
+  console.log('E2E OK: login, cliente, equipamento/sala, OS, estoque, relatórios, financeiro por empresa, acesso restrito, celular e atualização.');
  }finally{if(browser)await browser.close();server.kill();await new Promise(r=>server.once('exit',r));fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

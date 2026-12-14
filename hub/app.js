@@ -74,7 +74,6 @@ function list(kind,rows=data[kind]||[]){
  if(kind==='equipment')return table(['Equipamento','Cliente / local','Marca / modelo','Nº de série',''],rows.map(r=>[esc(r.name),`${esc(recordName('clients',r.client_id))}<div class="muted">${esc(r.unit)} · ${esc(r.room)}</div>`,`${esc(r.brand)} / ${esc(r.model)}`,esc(r.serial),editBtn(kind,r)]));
  if(kind==='orders')return table(['Ordem','Cliente / equipamento','Data','Técnico','Situação',''],rows.map(r=>[`<strong>${num(r)}</strong>`,`${esc(recordName('clients',r.client_id))}<div class="muted">${esc(recordName('equipment',r.equipment_id))}</div>`,esc(r.date),esc(r.technician||'—'),orderStatusControl(r),`<button data-os="${r.id}">Ver / imprimir</button> <button data-os-photos="${r.id}">Fotos</button> ${editBtn(kind,r)}`]));
  if(kind==='stock')return table(['Peça / material','Código','Saldo','Mínimo',''],rows.map(r=>[esc(r.name),esc(r.sku),`<span class="badge ${r.quantity<=r.minimum?'warning':''}">${r.quantity} ${esc(r.unit)}</span>`,esc(r.minimum),`${editBtn(kind,r)} ${can('stock',true)?`<button data-move="${r.id}">Entrada / saída</button>`:''}`]));
- if(kind==='finance')return table(['Descrição','Cliente','Data','Tipo','Valor','Situação',''],rows.map(r=>[esc(r.description),esc(recordName('clients',r.client_id)),esc(r.date),esc(r.type),esc(money(r.amount_cents)),esc(r.status),editBtn(kind,r)]));
  if(kind==='employees')return table(['Funcionário','Cargo','Contato','Situação',''],rows.map(r=>[esc(r.name),esc(r.job),esc(r.email||r.phone),esc(r.active||'Ativo'),editBtn(kind,r)]));
  return '';
 }
@@ -94,6 +93,7 @@ function clientPage(){
  let content='';
  if(clientTab==='summary')content=`<div class="grid">${[['Documento',c.document],['Contato',c.contact],['Telefone',c.phone],['E-mail',c.email],['Endereço',c.address],['Contrato / licitação',c.contract]].map(([a,b])=>`<div><p class="muted">${a}</p><strong>${esc(b||'—')}</strong></div>`).join('')}</div><p>${esc(c.notes)}</p>${editBtn('clients',c)}`;
  else if(clientTab==='documents')content=`<p class="muted">Envie fotos de notas fiscais, PDFs e registros técnicos. Notas fiscais exigem acesso ao financeiro.</p>${can('documents',true)?`<form id="upload-form"><label for="category">Tipo de documento</label><select id="category"><option value="technical">Registro técnico</option>${can('finance',true)?'<option value="fiscal">Nota fiscal / financeiro</option>':''}</select><label for="upload-file">Arquivo (até 15 MB)</label><input id="upload-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><div class="actions"><button class="primary">Guardar documento</button></div></form>`:''}${table(['Arquivo','Categoria','Enviado em',''],(data.documents||[]).map(d=>[esc(d.name),d.category==='fiscal'?'Fiscal':'Técnico',esc(d.created.slice(0,10)),`<button data-download="${d.id}">Baixar</button> ${deleteButton('documents',d)}`]))}`;
+ else if(clientTab==='finance')content=financePage();
  else {
   const rows=(data[clientTab]||[]).filter(r=>r.client_id===clientId);
   const add=can(clientTab,true)?`<div class="actions"><button class="primary" data-new="${clientTab}">+ Adicionar</button></div>`:'';
@@ -106,11 +106,15 @@ let reportDraft={kind:'orders',start:today(),end:today(),client_id:'',technician
 function reportRows(kind,r){
  const names=new Map((r.clients||data.clients||[]).map(c=>[c.id,c.name]));
  if(kind==='orders')return {columns:['OS','Data','Cliente','Técnico','Tipo','Situação','Defeito relatado','Serviços executados'],rows:(r.orders||[]).map(o=>[num(o),humanDate(o.date),names.get(o.client_id)||'—',o.technician||'—',o.type||'—',o.status,o.issue,o.services||'—'])};
- if(kind==='finance')return {columns:['Data','Cliente','Descrição','Tipo','Valor','Situação'],rows:(r.finance||[]).map(o=>[humanDate(o.date),names.get(o.client_id)||'—',o.description,o.type,money(o.amount_cents),o.status])};
+ if(kind==='finance')return {columns:['Operação','Pagamento','Empresa','Descrição','Categoria','Valor','Custo venda','Situação'],rows:(r.finance||[]).map(o=>[
+  humanDate(o.date),o.payment_date?humanDate(o.payment_date):'—',names.get(o.client_id)||financeClientName(o.client_id),
+  [o.description,o.equipment,o.counterparty,o.reference].filter(Boolean).join(' · '),o.category_label||o.type,
+  (o.type==='Despesa'?'−':'')+money(o.amount_cents),o.cost_cents==null?'—':money(o.cost_cents),o.status
+ ])};
  if(kind==='equipment')return {columns:['Cliente','Unidade','Sala','Equipamento','Marca','Modelo','Número de série','Patrimônio','Situação'],rows:(r.equipment||[]).map(o=>[names.get(o.client_id)||'—',o.unit,o.room,o.name,o.brand,o.model||'—',o.serial,o.asset_tag||'—',o.status||'—'])};
  return {columns:['Material','Código','Saldo','Unidade','Estoque mínimo','Reposição'],rows:(r.stock||[]).map(o=>[o.name,o.sku,o.quantity,o.unit||'un.',o.minimum,o.quantity<=o.minimum?'Repor':'Regular'])};
 }
-function reportSection(kind,r){const v=reportRows(kind,r);return `<section class="report-section"><h3>${reportKinds[kind]}</h3>${table(v.columns,v.rows.map(row=>row.map(esc)))}</section>`;}
+function reportSection(kind,r){const v=reportRows(kind,r);return `<section class="report-section"><h3>${reportKinds[kind]}</h3>${kind==='finance'&&r.finance_totals?financeIncomplete(r.finance_totals)+table(['Indicador','Valor'],financeResultRows(r.finance_totals).map(([label,value])=>[label,money(value)])):''}${table(v.columns,v.rows.map(row=>row.map(esc)))}</section>`;}
 function reportsPage(){
  const available=Object.keys(reportKinds).filter(k=>k==='full'||can(k));if(!available.includes(reportDraft.kind))reportDraft.kind=available[0];
  const technicians=[...new Set((data.orders||[]).map(o=>o.technician).filter(Boolean))].sort();
@@ -128,8 +132,8 @@ async function previewReport(){
  }));
  if(kinds.includes('orders'))blocks.unshift({type:'total',label:'Atendimentos · OS concluídas',
   value:report.total+' · '+report.completed});
- if(kinds.includes('finance'))blocks.unshift({type:'total',label:'Recebido · Despesas pagas',
-  value:money(report.received_cents)+' · '+money(report.paid_cents)});
+ if(kinds.includes('finance')&&report.finance_totals)blocks.unshift({type:'table',title:'Resumo financeiro',
+  columns:['Indicador','Valor'],rows:financeResultRows(report.finance_totals).map(([label,value])=>[label,money(value)])});
  if((kind==='orders'||kind==='full')&&report.by_day?.length){
   blocks.push({type:'table',title:'Atendimentos por dia',columns:['Data','Atendimentos','Concluídos'],
    rows:report.by_day.map(day=>[humanDate(day.date),day.total,day.completed])});
@@ -143,7 +147,12 @@ async function previewReport(){
 function exportReport(){
  const kind=report.kind||reportDraft.kind,sections=kind==='full'?['orders','finance','equipment','stock'].filter(k=>k==='orders'||report[k]):[kind];
  const csvCell=v=>{let value=String(v??'');if(/^[=+\-@\t\r]/.test(value))value="'"+value;return '"'+value.replace(/"/g,'""')+'"';};
- const lines=[['Pioneiro Médico & Odonto'],[reportKinds[kind]],[humanDate(report.start)+' a '+humanDate(report.end)],[]];for(const section of sections){const v=reportRows(section,report);lines.push([reportKinds[section]],v.columns,...v.rows,[]);}
+ const lines=[['Pioneiro Médico & Odonto'],[reportKinds[kind]],[humanDate(report.start)+' a '+humanDate(report.end)],[]];
+ for(const section of sections){
+  const v=reportRows(section,report);
+  if(section==='finance'&&report.finance_totals)lines.push(['Resumo financeiro'],['Indicador','Valor'],...financeResultRows(report.finance_totals).map(([label,value])=>[label,money(value)]),[]);
+  lines.push([reportKinds[section]],v.columns,...v.rows,[]);
+ }
  const blob=new Blob(['\ufeff'+lines.map(row=>row.map(csvCell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`Pioneiro-${kind}-${report.start}-${report.end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function myAccount(){
@@ -174,9 +183,9 @@ function render(){
  const nav=Object.keys(labels).filter(k=>k==='dashboard'||can(k));
  const groups=[['OPERAÇÃO',['dashboard','orders','clients','equipment','stock']],['DOCUMENTOS',['purchase_orders','preventive','withdrawals','sales_inventory']],['GESTÃO',['reports','finance','employees']],['ADMINISTRAÇÃO',['users','trash','system']]];
  const navigation=groups.map(([label,items])=>{items=items.filter(k=>nav.includes(k));return items.length?`<div class="nav-group"><span>${label}</span>${items.map(k=>`<button data-nav="${k}" class="${view===k||(view==='client'&&k==='clients')?'active':''}">${icon(k)}<span>${labels[k]}</span></button>`).join('')}</div>`:'';}).join('');
- let content=view==='dashboard'?dashboard():view==='client'?clientPage():view==='reports'?reportsPage():view==='users'?usersPage():view==='trash'?trashPage():view==='system'?systemPage():modulePage(view);
+ let content=view==='dashboard'?dashboard():view==='client'?clientPage():view==='finance'?financePage():view==='reports'?reportsPage():view==='users'?usersPage():view==='trash'?trashPage():view==='system'?systemPage():modulePage(view);
  const initials=user.name.split(' ').map(x=>x[0]).slice(0,2).join('');
- $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.6</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
+ $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.7</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
  bind();
 }
 const FIELDS={purchase_orders:[],preventive:[],withdrawals:[],sales_inventory:[],
@@ -185,26 +194,35 @@ const FIELDS={purchase_orders:[],preventive:[],withdrawals:[],sales_inventory:[]
  orders:[['client_id','Cliente','clients',true],['equipment_id','Equipamento cadastrado','equipment'],['equipment_name','Equipamento (se não cadastrado)'],['brand','Marca'],['model','Modelo'],['serial','Número de série'],['unit','Unidade'],['room','Consultório / sala'],['technician','Técnico responsável'],['date','Data do atendimento','date',true],['type','Tipo',['Corretiva','Preventiva','Instalação','Visita técnica']],['status','Situação',['Aberta','Em andamento','Aguardando peça','Concluída','Cancelada'],true],['issue','Defeito relatado','textarea',true],['condition','Condição do equipamento','textarea'],['services','Serviços executados','textarea'],['notes','Observações','textarea']],
  stock:[['name','Peça / material','text',true],['sku','Código único','text',true],['unit','Unidade de medida'],['minimum','Estoque mínimo','number']],
  movements:[['stock_id','Item do estoque','stock',true],['quantity','Quantidade (+ entrada / − saída)','number',true],['reason','Motivo','text',true],['order_id','OS vinculada','orders']],
- finance:[['client_id','Cliente','clients'],['description','Descrição','text',true],['date','Data','date',true],['type','Tipo',['Receita','Despesa'],true],['amount_cents','Valor (R$)','money',true],['status','Situação',['Pendente','Pago'],true]],
  employees:[['name','Nome completo','text',true],['job','Cargo'],['email','E-mail','email'],['phone','Telefone'],['active','Situação',['Ativo','Inativo']]]
 };
 function dialog(title,html){$('#modal').classList.remove('business-modal','document-modal');$('#modal').innerHTML=`<div class="row"><h2>${esc(title)}</h2><button id="close-modal" aria-label="Fechar">×</button></div>${html}`;$('#close-modal').onclick=()=>$('#modal').close();$('#modal').showModal();}
 function form(kind,r={},options={}){
  if(BUSINESS[kind])return openBusinessForm(kind,r);
  const defaults={date:today(),client_id:view==='client'?clientId:(companyFilters[kind]||''),minimum:0};r={...defaults,...r};
- const fields=FIELDS[kind].map(([key,label,type='text',required])=>{
+ const schema=options.financeFields||FIELDS[kind];
+ const fields=schema.map(([key,label,type='text',required])=>{
+  if(type==='finance-category'&&r.id&&!r.category)required=false;
   const value=r[key]??'', attrs=`id="field-${key}" name="${key}" ${required?'required':''}`;
   let input='';
-  if(Array.isArray(type)||['clients','equipment','stock','orders'].includes(type)){
-   let options=Array.isArray(type)?type.map(v=>[v,v]):(data[type]||[]).map(x=>[x.id,type==='orders'?num(x):type==='equipment'?`${x.name} · ${x.brand} · ${x.serial}`:x.name]);
-   input=`<select ${attrs}>${Array.isArray(type)?'':'<option value="">Selecione…</option>'}${options.map(([id,label])=>`<option value="${esc(id)}" ${String(id)===String(value)?'selected':''} ${type==='equipment'?`data-client-id="${data.equipment.find(x=>x.id===id).client_id}"`:''}>${esc(label)}</option>`).join('')}</select>`;
+  if(type==='finance-category'){
+   input=`<select ${attrs}><option value="">${r.id&&!r.category?'Sem categoria · lançamento anterior':'Selecione a categoria'}</option>
+    ${Object.entries(financeCategories).map(([id,[name]])=>`<option value="${id}" ${id===value?'selected':''}>${name}</option>`).join('')}</select>`;
+  }else if(Array.isArray(type)||['clients','equipment','stock','orders'].includes(type)){
+   const rows=data[type]||(type==='clients'&&kind==='finance'?financeView.clients:[]);
+   const choices=Array.isArray(type)?type.map(v=>[v,v]):rows.map(x=>[x.id,type==='orders'?num(x):type==='equipment'?`${x.name} · ${x.brand} · ${x.serial}`:x.name]);
+   const emptyLabel=type==='clients'&&kind==='finance'?'Sem cliente vinculado':'Selecione…';
+   input=`<select ${attrs}>${Array.isArray(type)?'':`<option value="">${emptyLabel}</option>`}${choices.map(([id,label])=>`<option value="${esc(id)}" ${String(id)===String(value)?'selected':''} ${type==='equipment'?`data-client-id="${data.equipment.find(x=>x.id===id).client_id}"`:''}>${esc(label)}</option>`).join('')}</select>`;
   }else if(type==='textarea')input=`<textarea ${attrs} data-proofread lang="pt-BR" spellcheck="true">${esc(value)}</textarea>`;
-  else input=`<input ${attrs} type="${type==='money'?'number':type}" ${['description','reason','job'].includes(key)?'data-proofread lang="pt-BR" spellcheck="true"':'spellcheck="false" autocorrect="off"'} ${type==='money'?'min="0.01" step="0.01"':''} ${type==='number'?'step="1"':''} value="${esc(type==='money'?(value?Number(value)/100:''):value)}">`;
+  else {
+   const monetary=type==='money'||type==='money-zero';
+   input=`<input ${attrs} type="${monetary?'number':type}" ${['description','reason','job'].includes(key)?'data-proofread lang="pt-BR" spellcheck="true"':'spellcheck="false" autocorrect="off"'} ${monetary?`min="${type==='money-zero'?0:0.01}" step="0.01"`:''} ${type==='number'?'step="1"':''} value="${esc(monetary&&value!==''?Number(value)/100:value)}">`;
+  }
   return `<div class="${type==='textarea'?'full':''}"><label for="field-${key}">${label}${required?' *':''}</label>${input}</div>`;
  }).join('');
  const newOrder=kind==='orders'&&!r.id;
  const photos=options.photos||[];
- dialog(newOrder?'Nova ordem de serviço':r.id?'Editar registro':'Adicionar registro',
+ dialog(newOrder?'Nova ordem de serviço':kind==='finance'?(r.id?'Editar lançamento':'Novo lançamento'):r.id?'Editar registro':'Adicionar registro',
   `<form id="record-form"><div class="form-grid">${fields}</div>
   ${newOrder?`<section class="order-photo-fields order-photos-inline"><h3>Fotos da OS <small>opcional</small></h3>${orderPhotoFields()}</section>`:''}
   <p class="error" id="form-error"></p><div class="actions"><button type="submit" class="primary">${newOrder?'Salvar OS':'Salvar registro'}</button></div></form>`);
@@ -214,7 +232,7 @@ function form(kind,r={},options={}){
  }):null;
  const readFields=()=>{
   const values=new FormData(panel);
-  return Object.fromEntries(FIELDS[kind].map(([field])=>[field,values.get(field)??'']));
+  return Object.fromEntries(schema.map(([field])=>[field,values.get(field)??'']));
  };
  if(kind==='orders'){
   const filterEquipment=()=>{const s=$('#field-equipment_id');for(const o of s.options)o.hidden=!!o.value&&o.dataset.clientId!==$('#field-client_id').value;if(s.selectedOptions[0]?.hidden)s.value='';};$('#field-client_id').onchange=filterEquipment;filterEquipment();
@@ -223,11 +241,16 @@ function form(kind,r={},options={}){
    for(const option of selector.options)option.disabled=String(r.order_company_id)!==option.value;
   }
  }
- if($('#field-client_id')&&can('clients',true)){
+ if(kind==='finance'){
+  bindFinanceFields(r);
+  if(options.clientScope)for(const option of $('#field-client_id').options)option.disabled=option.value!==String(options.clientScope);
+ }
+ if($('#field-client_id')&&can('clients',true)&&!options.clientScope){
   const add=document.createElement('button');add.type='button';add.className='text-button inline-new-client';add.textContent='Cadastrar novo cliente';$('#field-client_id').after(add);
   add.onclick=()=>{
    if(submitting||photoEditor?.busy)return;
    const draft={...r,...readFields()};
+   if(kind==='finance')for(const field of ['amount_cents','cost_cents'])if(draft[field]!=='')draft[field]=Math.round(Number(draft[field])*100);
    $('#modal').close();
    form('clients',{}, {onSaved:saved=>form(kind,{...draft,client_id:saved.id},{...options,photos,creationKey:key})});
   };
@@ -254,6 +277,7 @@ function form(kind,r={},options={}){
     if(eq)for(const [field,value] of Object.entries({equipment_name:eq.name,brand:eq.brand,model:eq.model,serial:eq.serial,unit:eq.unit,room:eq.room}))if(!body[field])body[field]=value||'';
    }
    if('amount_cents'in body)body.amount_cents=Math.round(Number(body.amount_cents)*100);
+   if(kind==='finance')financePayload(body,r);
    if(newOrder&&photos.length)body.photos=photos;
    const payload=JSON.stringify(body);
    if(!newOrder&&lastPayload&&lastPayload!==payload)key=crypto.randomUUID();
@@ -405,6 +429,7 @@ function bind(){
  if($('#export-csv'))$('#export-csv').onclick=exportReport;
  if($('#print'))$('#print').onclick=guard(previewReport);
  bindBusinessActions();
+ bindFinancePage();
  if(view==='users'){guard(loadUsers)();if($('#new-user'))$('#new-user').onclick=newUser;if($('#edit-permissions'))$('#edit-permissions').onclick=guard(editPermissions);}
 }
 function bindListing(){bindBusinessActions();bindOrderStatus($('#listing'));bindOrderPhotoButtons($('#listing'));document.querySelectorAll('#listing [data-client]').forEach(b=>b.onclick=guard(()=>openClient(b.dataset.client)));document.querySelectorAll('#listing [data-edit]').forEach(b=>b.onclick=()=>form(b.dataset.edit,data[b.dataset.edit].find(r=>r.id===Number(b.dataset.id))));document.querySelectorAll('#listing [data-os]').forEach(b=>b.onclick=guard(()=>showOS(Number(b.dataset.os))));document.querySelectorAll('#listing [data-move]').forEach(b=>b.onclick=()=>form('movements',{stock_id:b.dataset.move}));}

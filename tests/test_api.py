@@ -331,6 +331,49 @@ class HubTest(unittest.TestCase):
   self.assertEqual(self.request('GET','me',token=self.admin)[0],200)
   self.assertEqual(self.request('POST','login',{'username':'admin','password':'Curta123'})[0],200)
   self.assertEqual(self.request('POST','account',{'new_password':'1234567'},self.admin)[0],422)
+ def test_financial_overview_cash_results_and_company_scope(self):
+  customer=self.create('clients',{'name':'Consultório A'})
+  other=self.create('clients',{'name':'Consultório B'})
+  customer_id=customer['id']
+  sale={'client_id':customer_id,'description':'Compressor vendido','equipment':'Compressor Airzap',
+        'date':'2026-11-25','settled_date':'2026-12-03','category':'equipment_sale',
+        'type':'Receita','status':'Pago','amount_cents':180000,'cost_cents':120000}
+  self.create('finance',sale)
+  self.create('finance',{'description':'Compressor comprado','equipment':'compressor airzap','date':'2026-11-20',
+                         'settled_date':'2026-11-20','category':'resale_purchase','type':'Despesa','status':'Pago','amount_cents':120000})
+  self.create('finance',{'client_id':customer_id,'description':'Serviço em consultório','category':'service','date':'2026-12-10',
+                         'due_date':'2026-12-20','type':'Receita','status':'Pendente','amount_cents':25000})
+  self.create('finance',{'client_id':customer_id,'description':'Peças utilizadas','category':'direct_cost','date':'2026-12-10',
+                         'settled_date':'2026-12-10','type':'Despesa','status':'Pago','amount_cents':4000})
+  unknown={**sale,'client_id':other['id'],'date':'2026-12-05','settled_date':'','status':'Pendente','due_date':'2027-01-02'}
+  unknown.pop('cost_cents')
+  self.create('finance',unknown)
+  self.create('finance',{'description':'Despesa anterior sem categoria','date':'2026-12-01',
+                         'type':'Despesa','status':'Pago','amount_cents':8000})
+  path='finance/overview?start=2026-12-01&end=2026-12-31'
+  self.assertEqual(self.request('GET',path,token=self.tech)[0],403)
+  status,full=self.request('GET',path,token=self.finance)
+  self.assertEqual(status,200)
+  t=full['totals']
+  self.assertEqual({k:t[k] for k in ('opening','received','paid','revenue','direct_costs','expenses','result','receivable','missing_cost','unpriced_sales')},
+   {'opening':-120000,'received':180000,'paid':12000,'revenue':205000,'direct_costs':4000,
+    'expenses':8000,'result':13000,'receivable':25000,'missing_cost':1,'unpriced_sales':180000})
+  _,scoped=self.request('GET',path+f'&scope={customer_id}',token=self.finance)
+  self.assertEqual(scoped['totals']['result'],21000)
+  self.assertEqual(scoped['totals']['received'],180000)
+  self.assertEqual({r['client_id'] for r in scoped['entries']},{customer_id})
+  _,internal=self.request('GET',path+'&scope=internal',token=self.finance)
+  self.assertEqual(internal['totals']['result'],-8000)
+  _,november=self.request('GET','finance/overview?start=2026-11-01&end=2026-11-30',token=self.finance)
+  self.assertEqual(november['totals']['result'],60000)
+  self.assertEqual(november['totals']['equipment_purchases'],120000)
+  self.assertEqual(november['totals']['received'],0)
+  self.assertEqual(november['products'][0]['purchases'],120000)
+  _,report=self.request('GET','reports?kind=finance&start=2026-12-01&end=2026-12-31',token=self.finance)
+  self.assertEqual(report['finance_totals'],t)
+  for invalid in ({'settled_date':''},{'cost_cents':-1},{'equipment':''},{'type':'Despesa'}):
+   self.assertEqual(self.request('POST','finance',{**sale,**invalid},self.finance)[0],422)
+
  def test_report_filters_inventory_stock_and_finance_access(self):
   c=self.client();other=self.create('clients',{'name':'Outro cliente'})
   for cid,tech,status in [(c['id'],'Paulo','Concluída'),(other['id'],'Flávio','Aberta')]:self.create('orders',{'client_id':cid,'technician':tech,'date':'2026-12-11','issue':'Revisão','status':status})
