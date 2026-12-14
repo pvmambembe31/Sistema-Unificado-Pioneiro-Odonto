@@ -27,8 +27,28 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.locator('[data-tab="equipment"]').click();await page.locator('[data-new="equipment"]').click();
   for(const [key,value] of Object.entries({unit:'Rio',room:'Sala 1',name:'Cadeira',brand:'Dabi',serial:'ABC123'}))await page.locator('#field-'+key).fill(value);
   await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
-  await page.locator('[data-tab="orders"]').click();await page.locator('[data-new="orders"]').click();await page.locator('#field-equipment_id').selectOption({label:'Cadeira · Dabi · ABC123'});await page.locator('#field-issue').fill('Revisão de funcionamento');await page.getByRole('button',{name:'Salvar OS',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('[data-tab="orders"]').click();await page.locator('[data-new="orders"]').click();await page.locator('#field-equipment_id').selectOption({label:'Cadeira · Dabi · ABC123'});const input='O equipamnto foi revisado. Os teste foram feitos. Dabi ABC123.';
+  await page.route('**/api/proofread',async route=>{
+   const {text}=route.request().postDataJSON();
+   const match=(from,to,issueType)=>({offset:text.indexOf(from),length:from.length,
+    replacements:[{value:to}],rule:{issueType}});
+   const matches=[match('equipamnto','equipamento','misspelling'),match('Os teste','Os testes','grammar'),
+    match('Dabi','Dado','misspelling'),match('ABC123','ABC124','misspelling')].filter(m=>m.offset>=0);
+   await route.fulfill({json:{matches}});
+  });
+  await page.locator('#field-issue').fill(input);
+  const saveOrder=page.getByRole('button',{name:'Salvar OS',exact:true});
+  await saveOrder.click();
+  const suggestion=page.getByRole('button',{name:'Corrigir para “Os testes”',exact:true});
+  await suggestion.waitFor();
+  assert.equal(await page.locator('#field-issue').inputValue(),input.replace('equipamnto','equipamento'));
+  assert.equal(await page.locator('.proofread-panel button').count(),1);
+  await suggestion.click();
+  await saveOrder.click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.locator('[data-os]').click();await page.frameLocator('#document-preview-frame').getByText('ABC123',{exact:true}).waitFor();await page.locator('#document-close').click();
+  const savedOrder=await page.evaluate(async()=>(await api('orders'))[0]);
+  assert.equal(savedOrder.issue,'O equipamento foi revisado. Os testes foram feitos. Dabi ABC123.');
+  await page.unroute('**/api/proofread');
   await page.locator('nav [data-nav="stock"]').click();await page.locator('[data-new="stock"]').click();await page.locator('#field-name').fill('Mangueira');await page.locator('#field-sku').fill('M1');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.locator('[data-move]').click();await page.locator('#field-quantity').fill('5');await page.locator('#field-reason').fill('Compra');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.locator('td .badge').filter({hasText:'5'}).waitFor();
   await page.locator('nav [data-nav="reports"]').click();await page.locator('[data-period="month"]').click();await page.locator('.report-document').waitFor();

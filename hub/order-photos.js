@@ -80,7 +80,7 @@ function mountOrderPhotoFields(panel, photos, { writable = true, onBusy = () => 
         <img src="${esc(photo.image)}" alt="Foto ${i + 1} da ordem de serviço">
       </button>
       ${writable ? `<label>Legenda da foto ${i + 1}
-        <input data-caption="${i}" maxlength="240" value="${esc(photo.caption)}" placeholder="Ex.: conector esquerdo sem dano aparente">
+        <input data-proofread lang="pt-BR" spellcheck="true" data-caption="${i}" maxlength="240" value="${esc(photo.caption)}" placeholder="Ex.: conector esquerdo sem dano aparente">
       </label><button type="button" class="danger-text" data-remove="${i}">Remover</button>` :
         `<p>${esc(photo.caption || 'Sem legenda')}</p>`}
     </article>`).join('') : '<p class="muted">Nenhuma foto anexada.</p>';

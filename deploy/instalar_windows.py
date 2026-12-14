@@ -68,6 +68,7 @@ def main():
  else:
   print('O HUB esta instalado, mas a leitura dos acessos falhou. Execute Recuperar-Acessos.bat.',flush=True)
  print('\nServico: '+report['service']+' | Teste do banco: '+report['database_check'],flush=True)
+ if report.get('proofread')=='active':print('Corretor de portugues: ativo e testado no Debian.',flush=True)
  if report.get('online_verified'):
   print('HUB ONLINE: '+report['url'],flush=True);webbrowser.open(report['url'])
  else:

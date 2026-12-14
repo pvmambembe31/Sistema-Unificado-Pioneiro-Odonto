@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import string
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import urllib.parse
 import zipfile
 
 PORT=43129
@@ -42,6 +44,100 @@ def choose_funnel_port(config):
 def response(url,body=None,headers=None):
  if isinstance(body,dict):body=json.dumps(body).encode();headers={**(headers or {}),'Content-Type':'application/json'}
  with urllib.request.urlopen(urllib.request.Request(url,data=body,headers=headers or {}),timeout=15) as r:return r.read()
+
+LT_VERSION = '6.6'
+LT_SHA256 = '53600506b399bb5ffe1e4c8dec794fd378212f14aaf38ccef9b6f89314d11631'
+LT_PORT = 43131
+LT_SERVICE = 'pioneiro-corretor.service'
+
+def java_runtime():
+ paths=[shutil.which('java'),*sorted(Path('/usr/lib/jvm').glob('*/bin/java'),reverse=True)]
+ for java in filter(None,paths):
+  result=subprocess.run([str(java),'-version'],capture_output=True,text=True,timeout=15)
+  match=re.search(r'version "(\d+)',result.stderr+result.stdout)
+  if result.returncode==0 and match and int(match.group(1))>=17:return str(java)
+ return None
+
+def install_languagetool():
+ existing=subprocess.run(['systemctl','is-active','--quiet',LT_SERVICE]).returncode==0
+ if not existing:
+  with socket.socket() as sock:
+   try:sock.bind(('127.0.0.1',LT_PORT))
+   except OSError:raise RuntimeError('A porta local do corretor está em uso. O HUB existente foi preservado.')
+ java=java_runtime()
+ if not java:
+  print('Preparando Java para o corretor local...',flush=True)
+  os.environ['DEBIAN_FRONTEND']='noninteractive'
+  run('apt-get','update',timeout=300)
+  run('apt-get','install','-y','--no-install-recommends','default-jre-headless',timeout=900)
+  java=java_runtime()
+  if not java:raise RuntimeError('O corretor precisa de Java 17 ou superior no Debian.')
+
+ folder='LanguageTool-'+LT_VERSION
+ root=TARGET/'corretor'
+ root.mkdir(exist_ok=True);root.chmod(0o755)
+ installed=root/folder
+ marker=installed/'.pioneiro-sha256'
+ if not marker.is_file() or marker.read_text().strip()!=LT_SHA256:
+  if installed.exists():raise RuntimeError('Já existe um diretório do corretor sem a verificação esperada.')
+  print('Baixando o LanguageTool do site oficial...',flush=True)
+  with tempfile.TemporaryDirectory(prefix='lt-',dir=root) as tmp:
+   archive=Path(tmp)/'languagetool.zip'
+   digest=hashlib.sha256()
+   total=0
+   url='https://languagetool.org/download/'+folder+'.zip'
+   with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url,timeout=60) as source,archive.open('wb') as out:
+    while chunk:=source.read(1024*1024):
+     total+=len(chunk)
+     if total>512*1024*1024:raise RuntimeError('O download do corretor passou do limite esperado.')
+     digest.update(chunk);out.write(chunk)
+   if digest.hexdigest()!=LT_SHA256:raise RuntimeError('A integridade do download do LanguageTool não pôde ser confirmada.')
+   with zipfile.ZipFile(archive) as package:
+    for name in package.namelist():
+     member=Path(name)
+     if not member.parts or member.parts[0]!=folder or '..' in member.parts or '\\' in name:
+      raise RuntimeError('Caminho inesperado no pacote do LanguageTool.')
+    package.extractall(tmp)
+   unpacked=Path(tmp)/folder
+   for path in [unpacked,*unpacked.rglob('*')]:path.chmod(0o755 if path.is_dir() else 0o644)
+   write(unpacked/'.pioneiro-sha256',LT_SHA256+'\n')
+   unpacked.replace(installed)
+ jar=installed/'languagetool-server.jar'
+ if not jar.is_file():raise RuntimeError('O componente servidor do corretor não foi encontrado.')
+ config=root/'server.properties'
+ write(config,'maxTextLength=10000\nmaxCheckTimeMillis=2500\nmaxCheckThreads=3\n')
+ service=f"""[Unit]
+Description=Corretor local de portugues Pioneiro
+After=network.target
+[Service]
+DynamicUser=yes
+WorkingDirectory={installed}
+ExecStart={java} -Xms64m -Xmx768m -cp {jar} org.languagetool.server.HTTPServer --config {config} --port {LT_PORT}
+Restart=on-failure
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+[Install]
+WantedBy=multi-user.target
+"""
+ unit=Path('/etc/systemd/system')/LT_SERVICE
+ changed=not unit.is_file() or unit.read_text()!=service
+ if changed:
+  write(unit,service);run('systemctl','daemon-reload')
+  if existing:run('systemctl','restart',LT_SERVICE)
+ run('systemctl','enable','--now',LT_SERVICE)
+ check=urllib.parse.urlencode({'language':'pt-BR','text':'O equipamnto foi revisado.'}).encode()
+ url=f'http://127.0.0.1:{LT_PORT}/v2/check'
+ for _ in range(35):
+  try:
+   with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url,check,timeout=4) as result:
+    if json.load(result)['matches']:return
+  except (OSError,ValueError,KeyError):pass
+  time.sleep(1)
+ raise RuntimeError('O LanguageTool não passou no teste em português. O HUB existente foi preservado.')
 
 def prepare_private_directory(home,uid,gid):
  home=Path(home)
@@ -149,6 +245,8 @@ def main():
    if parent==release:break
    parent.chmod(0o755)
   destination.write_bytes(content);destination.chmod(0o644)
+ print('Instalando e conferindo a revisão de português no próprio Debian.',flush=True)
+ install_languagetool()
  if (STATE/'hub.sqlite3').exists():
   import sqlite3
   backup=STATE/('antes-instalar-'+time.strftime('%Y%m%d-%H%M%S')+'.sqlite3')
@@ -233,6 +331,8 @@ WantedBy=multi-user.target
   login=json.loads(response(f'http://127.0.0.1:{PORT}/api/login',{'username':check_user,'password':check_password}))
   auth={'Authorization':'Bearer '+login['token']}
   if json.loads(response(f'http://127.0.0.1:{PORT}/api/me',headers=auth))['id']!=uid:raise RuntimeError('Teste de autenticacao falhou.')
+  review=json.loads(response(f'http://127.0.0.1:{PORT}/api/proofread',{'text':'O equipamnto foi revisado.'},headers=auth))
+  if not review.get('matches'):raise RuntimeError('O teste do corretor integrado ao HUB falhou.')
   created=json.loads(response(f'http://127.0.0.1:{PORT}/api/clients',{'name':check_user},headers={**auth,'Idempotency-Key':secrets.token_hex(16)}));client_id=created['id']
   pdf=b'%PDF-1.4\nPioneiro installation check '+secrets.token_hex(8).encode()
   uploaded=json.loads(response(f'http://127.0.0.1:{PORT}/api/documents/upload',pdf,headers={**auth,'Content-Type':'application/pdf','X-File-Name':'verificacao-instalacao.pdf','X-Client-Id':str(client_id),'X-Category':'technical','Idempotency-Key':secrets.token_hex(16)}));document_id=uploaded['id']
@@ -247,7 +347,7 @@ WantedBy=multi-user.target
     if client_id:c.execute('DELETE FROM records WHERE id=? AND author=?',(client_id,uid))
     c.execute('DELETE FROM requests WHERE user_id=?',(uid,));c.execute('DELETE FROM audit WHERE user_id=?',(uid,));c.execute('DELETE FROM sessions WHERE user_id=?',(uid,));c.execute('DELETE FROM users WHERE id=?',(uid,))
  run('/usr/sbin/runuser','-u','pioneiro','--','env','HUB_DATA='+str(STATE),'/usr/bin/python3',str(TARGET/'current/server/app.py'),'backup',timeout=120)
- report={'installed':True,'release':release_id,'service':'active','database_check':check,'url':url,'online_verified':verified,'online_error':online_error,'data':str(STATE),'verified_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}
+ report={'installed':True,'release':release_id,'service':'active','database_check':check,'proofread':'active','url':url,'online_verified':verified,'online_error':online_error,'data':str(STATE),'verified_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}
  write(private/'resultado-instalacao.json',json.dumps(report,ensure_ascii=False,indent=2),0o600);os.chown(private/'resultado-instalacao.json',caller.pw_uid,caller.pw_gid)
  print('[7/7] HUB instalado. '+('HTTPS verificado: '+url if verified else 'O HTTPS ainda precisa de verificacao; o motivo foi salvo no relatorio.'),flush=True)
 

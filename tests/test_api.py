@@ -29,6 +29,24 @@ class HubTest(unittest.TestCase):
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_proofread_uses_private_portuguese_engine_and_handles_outage(self):
+  from unittest.mock import patch
+  from urllib.parse import parse_qs
+  sample='O equipamnto foi revisado.'
+  found={'matches':[{'offset':2,'length':10,'replacements':[{'value':'equipamento'}]}]}
+  with patch.object(app,'build_opener') as opener:
+   request=opener.return_value.open
+   request.return_value.__enter__.return_value=io.BytesIO(json.dumps(found).encode())
+   self.assertEqual(self.request('POST','proofread',{'text':sample})[0],401)
+   self.assertEqual(self.request('POST','proofread',{'text':'b'*10001},self.tech)[0],422)
+   self.assertEqual(self.request('POST','proofread',{'text':sample},self.tech),(200,found))
+   endpoint,payload=request.call_args.args
+   self.assertEqual(endpoint,'http://127.0.0.1:43131/v2/check')
+   self.assertEqual(parse_qs(payload.decode())['language'],['pt-BR'])
+   self.assertEqual(parse_qs(payload.decode())['text'],[sample])
+   request.side_effect=TimeoutError
+   self.assertEqual(self.request('POST','proofread',{'text':sample},self.tech)[0],503)
+
  def test_create_order_with_photos_is_atomic_and_idempotent(self):
   import base64
   client=self.client()

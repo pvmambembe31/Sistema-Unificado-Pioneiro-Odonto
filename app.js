@@ -141,8 +141,8 @@ function form(kind,r={},options={}){
   if(Array.isArray(type)||['clients','equipment','stock','orders'].includes(type)){
    let options=Array.isArray(type)?type.map(v=>[v,v]):(data[type]||[]).map(x=>[x.id,type==='orders'?num(x):type==='equipment'?`${x.name} · ${x.brand} · ${x.serial}`:x.name]);
    input=`<select ${attrs}>${Array.isArray(type)?'':'<option value="">Selecione…</option>'}${options.map(([id,label])=>`<option value="${esc(id)}" ${String(id)===String(value)?'selected':''} ${type==='equipment'?`data-client-id="${data.equipment.find(x=>x.id===id).client_id}"`:''}>${esc(label)}</option>`).join('')}</select>`;
-  }else if(type==='textarea')input=`<textarea ${attrs}>${esc(value)}</textarea>`;
-  else input=`<input ${attrs} type="${type==='money'?'number':type}" ${type==='money'?'min="0.01" step="0.01"':''} ${type==='number'?'step="1"':''} value="${esc(type==='money'?(value?Number(value)/100:''):value)}">`;
+  }else if(type==='textarea')input=`<textarea ${attrs} data-proofread lang="pt-BR" spellcheck="true">${esc(value)}</textarea>`;
+  else input=`<input ${attrs} type="${type==='money'?'number':type}" ${['description','reason','job'].includes(key)?'data-proofread lang="pt-BR" spellcheck="true"':'spellcheck="false" autocorrect="off"'} ${type==='money'?'min="0.01" step="0.01"':''} ${type==='number'?'step="1"':''} value="${esc(type==='money'?(value?Number(value)/100:''):value)}">`;
   return `<div class="${type==='textarea'?'full':''}"><label for="field-${key}">${label}${required?' *':''}</label>${input}</div>`;
  }).join('');
  const newOrder=kind==='orders'&&!r.id;

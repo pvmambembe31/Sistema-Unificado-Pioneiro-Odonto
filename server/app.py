@@ -13,8 +13,10 @@ from pathlib import Path
 import secrets
 import sqlite3
 import time
+from threading import BoundedSemaphore
 from contextlib import contextmanager
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlencode
+from urllib.request import build_opener, ProxyHandler
 from wsgiref.simple_server import make_server, WSGIServer
 from socketserver import ThreadingMixIn
 
@@ -381,13 +383,37 @@ def mutate(c,u,key,fingerprint,action):
  c.execute('INSERT INTO requests VALUES(?,?,?,?)',(u['id'],key,fingerprint,json.dumps(result)))
  return result
 
+# Somente o motor local. O texto não sai do Debian nem é registrado no HUB.
+PROOFREAD_URL = 'http://127.0.0.1:43131/v2/check'
+PROOFREAD_SLOTS = BoundedSemaphore(3)
+
+def proofread(body):
+ text=body.get('text')
+ if not isinstance(text,str) or len(text)>10000:
+  raise APIError(422,'O texto para revisão deve ter até 10.000 caracteres.')
+ if not text.strip():return {'matches':[]}
+ if not PROOFREAD_SLOTS.acquire(blocking=False):
+  raise APIError(503,'O corretor está ocupado. Tente novamente.')
+ try:
+  request=urlencode({'text':text,'language':'pt-BR','level':'default'}).encode()
+  with build_opener(ProxyHandler({})).open(PROOFREAD_URL,request,timeout=3) as response:
+   raw=response.read(262145)
+  if len(raw)>262144:raise ValueError('Resposta grande demais.')
+  matches=json.loads(raw)['matches']
+  if not isinstance(matches,list):raise ValueError('Resposta inválida.')
+  return {'matches':matches[:120]}
+ except (OSError,ValueError,KeyError,TypeError):
+  raise APIError(503,'Corretor indisponível no momento.')
+ finally:
+  PROOFREAD_SLOTS.release()
+
 def app(environ,start_response):
  origin=environ.get('HTTP_ORIGIN','')
  headers=[('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')]
  if origin in ORIGINS: headers += [('Access-Control-Allow-Origin',origin),('Vary','Origin'),('Access-Control-Allow-Headers','Authorization, Content-Type, Idempotency-Key, If-Match, X-File-Name, X-Client-Id, X-Category'),('Access-Control-Allow-Methods','GET, POST, PUT, DELETE, OPTIONS')]
  def send(status,payload,mime='application/json; charset=utf-8',extra=None):
   raw=json.dumps(payload,ensure_ascii=False).encode() if mime.startswith('application/json') else payload
-  labels={200:'OK',201:'Created',204:'No Content',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',413:'Payload Too Large',422:'Unprocessable Entity',429:'Too Many Requests',500:'Internal Server Error'}
+  labels={200:'OK',201:'Created',204:'No Content',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',413:'Payload Too Large',422:'Unprocessable Entity',429:'Too Many Requests',500:'Internal Server Error',503:'Service Unavailable'}
   start_response(f'{status} {labels.get(status,"Error")}',headers+[('Content-Type',mime),('Content-Length',str(len(raw)))]+(extra or [])); return [raw]
  try:
   path=unquote(environ.get('PATH_INFO','/')); method=environ['REQUEST_METHOD']
@@ -429,6 +455,10 @@ def app(environ,start_response):
    hashed=hashlib.sha256(token.encode()).hexdigest()
    u=c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND (s.expires=0 OR s.expires>?) AND u.active=1',(hashed,time.time())).fetchone()
    if not u: raise APIError(401,'Entre com seu usuário e senha.')
+   if path=='/api/proofread' and method=='POST':
+    if not any(permitted(u,module,True) for module in FIELDS):
+     raise APIError(403,'Seu acesso não permite editar estes textos.')
+    return send(200,proofread(body))
    if path=='/api/me' and method=='GET': return send(200,user_public(u))
    if path=='/api/account' and method=='POST':
     password=str(body.get('new_password',''))
