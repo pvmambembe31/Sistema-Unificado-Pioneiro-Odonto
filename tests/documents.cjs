@@ -62,9 +62,15 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.locator('#document-close').click();
   await page.reload();
   await page.getByRole('heading',{name:/Olá, Paulo/}).waitFor();
+  const closed=await page.evaluate(async id=>api('orders/'+id+'/status',{
+   method:'PUT',body:{status:'Cancelada'},headers:{'Idempotency-Key':crypto.randomUUID(),'If-Match':'1'}
+  }),order.id);
+  assert.equal(closed.document_status,'Concluída');
   await page.evaluate(id=>showOS(id),order.id);
   await page.frameLocator('#document-preview-frame').getByText('Responsável no atendimento',{exact:true}).waitFor();
   assert.equal(await page.frameLocator('#document-preview-frame').locator('img[alt="Assinatura manuscrita"]').count(),2);
+  await page.frameLocator('#document-preview-frame').getByText('Concluída',{exact:true}).waitFor();
+
   await page.locator('#document-print').click();
   const download=page.locator('#document-download');
   await download.waitFor();

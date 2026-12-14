@@ -12,7 +12,7 @@ A pagina inicial do Pages carrega diretamente o novo HUB, com seus arquivos na r
 
 O código atual fica em `hub/` e `server/`. Veja [IMPLEMENTACAO.md](IMPLEMENTACAO.md) para os detalhes técnicos. Não coloque senhas, chaves ou os arquivos de acesso inicial neste repositório.
 
-A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.5.1.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.
+A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.6.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.
 
 A versão 3.1 gera o PDF A4 no navegador e oferece opções para baixar, abrir e compartilhar. A OS e os outros cinco documentos operacionais aceitam assinatura manuscrita em cada campo de assinatura, com nome e data registrados no Debian. Alterações no conteúdo exigem novas assinaturas.
 
@@ -29,3 +29,5 @@ A versão 3.4 integra o LanguageTool 6.6 de código aberto em português do Bras
 Na versão 3.5, o acesso `adm/ti` recebe uma senha escolhida no terminal do Debian durante a primeira atualização. O painel TI permite baixar o backup e reiniciar a numeração em uma nova série sem renumerar as ordens antigas. A permissão de revogar/excluir acessos pode ser concedida pelo TI. O backup inclui SQLite, anexos e arquivos da aplicação. Guarde uma cópia fora do servidor e mantenha o arquivo privado.
 
 O Debian mantém até três backups completos (`backup-*.tar.gz`). A retenção é aplicada após gravar com sucesso cada backup diário ou manual. Em **Painel ADM/TI → Backup geral**, é possível baixar ou excluir definitivamente uma cópia do Debian. As cópias SQLite de segurança criadas antes de instalar atualizações (`antes-instalar-*.sqlite3`) ficam fora dessa retenção.
+
+A versão 3.6 organiza cada empresa em abas por situação de OS e permite alterá-la diretamente na lista. Ordens novas usam um número exclusivo por empresa e série, por exemplo `OS-E0007-S01-000001`. Ordens antigas preservam o número emitido. O ADM/TI reinicia somente a empresa escolhida, abrindo uma nova série em 000001. A mudança operacional de situação preserva o estado exibido em um PDF já assinado. Alterações no conteúdo ou nas fotos criam uma nova versão do PDF.

@@ -33,6 +33,43 @@ class HubTest(unittest.TestCase):
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_independent_company_sequences_and_quick_status(self):
+  import base64
+  first_client=self.client()
+  second_client=self.create('clients',{'name':'Segunda empresa'})
+  def new_order(client):
+   return self.create('orders',{'client_id':client['id'],'date':'2026-12-14','issue':'Verificar equipamento','status':'Aberta'})
+  first=new_order(first_client)
+  second=new_order(second_client)
+  self.assertEqual((first['order_number'],second['order_number']),(1,1))
+  self.assertNotEqual(app.order_display_name(first),app.order_display_name(second))
+  path=f"clients/{first_client['id']}/order-counter"
+  key={'HTTP_IDEMPOTENCY_KEY':'reset-first-company'}
+  self.assertEqual(self.request('POST',path,{'confirm':'REINICIAR'},self.admin,key),(200,{'series':2,'next':1}))
+  self.assertEqual(self.request('POST',path,{'confirm':'REINICIAR'},self.admin,key),(200,{'series':2,'next':1}))
+  self.assertEqual(new_order(first_client)['order_series'],2)
+  independent=new_order(second_client)
+  self.assertEqual((independent['order_series'],independent['order_number']),(1,2))
+  order_path=f"orders/{first['id']}"
+  quick=order_path+'/status'
+  header={'HTTP_IF_MATCH':'1'}
+  self.assertEqual(self.request('PUT',quick,{'status':'Concluída'},self.finance,header)[0],403)
+  self.assertEqual(self.request('PUT',quick,{'status':'Inválida'},self.tech,header)[0],422)
+  self.assertEqual(self.request('PUT',quick,{'status':'Concluída'},self.tech,{'HTTP_IF_MATCH':'99'})[0],409)
+  signature_path=f"signatures/orders/{first['id']}/"+'b'*64
+  image='data:image/jpeg;base64,'+base64.b64encode(b'\xff\xd8\xffsignature\xff\xd9').decode()
+  self.assertEqual(self.request('POST',signature_path,{'slot':0,'name':'Técnico','image':image},self.tech,header)[0],200)
+  status,changed=self.request('PUT',quick,{'status':'Concluída'},self.tech,header)
+  self.assertEqual(status,200)
+  self.assertEqual(changed['status'],'Concluída')
+  self.assertEqual(changed['document_status'],'Aberta')
+  self.assertEqual(changed['issue'],first['issue'])
+  self.assertEqual(app.order_display_name(changed),app.order_display_name(first))
+  self.assertEqual(len(self.request('GET',signature_path,token=self.tech)[1]),1)
+  self.assertEqual(self.request('PUT',quick,{'status':'Cancelada'},self.tech,header)[0],409)
+  body={'client_id':second_client['id'],'date':first['date'],'issue':first['issue'],'status':changed['status']}
+  self.assertEqual(self.request('PUT',order_path,body,self.tech,{'HTTP_IF_MATCH':'2'})[0],422)
+
  def test_backup_retention_and_definitive_deletion(self):
   import os
   from unittest.mock import patch
@@ -79,8 +116,9 @@ class HubTest(unittest.TestCase):
   self.assertEqual(self.request('DELETE',f"users/{staff['id']}",{},operator)[0],403)
   body={'client_id':client['id'],'date':'2026-12-14','issue':'Teste','status':'Aberta'}
   first=self.create('orders',body)
-  self.assertEqual(self.request('POST','order-counter',{'confirm':'REINICIAR'},operator)[0],403)
-  self.assertEqual(self.request('POST','order-counter',{'confirm':'REINICIAR'},self.admin),(200,{'series':2,'next':1}))
+  counter=f"clients/{client['id']}/order-counter"
+  self.assertEqual(self.request('POST',counter,{'confirm':'REINICIAR'},operator)[0],403)
+  self.assertEqual(self.request('POST',counter,{'confirm':'REINICIAR'},self.admin),(200,{'series':2,'next':1}))
   new=self.create('orders',body)
   self.assertEqual((new['order_series'],new['order_number']),(2,1))
   self.assertEqual(self.request('GET',f"orders/{first['id']}",token=self.admin)[1]['order_number'],first['order_number'])

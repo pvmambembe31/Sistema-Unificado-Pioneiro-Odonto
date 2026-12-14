@@ -50,10 +50,14 @@ function confirmSystemAction(title,description,action,onDone,confirmation=''){
  };
 }
 
+let counterCompany='';
 function systemPage(){
  return `<section class="card system-card"><h2>Numeração das ordens de serviço</h2>
- <p id="order-counter-status" class="muted">Consultando numeração…</p>
- <button id="reset-order-counter" class="danger-text" disabled>Reiniciar numeração das OS</button></section>
+ <label for="order-counter-company">Empresa</label>
+ <select id="order-counter-company"><option value="">Selecione uma empresa</option>
+ ${(data.clients||[]).map(client=>`<option value="${client.id}" ${String(client.id)===counterCompany?'selected':''}>${esc(client.name)}</option>`).join('')}</select>
+ <p id="order-counter-status" class="muted">Escolha a empresa para consultar a sequência.</p>
+ <button id="reset-order-counter" class="danger-text" disabled>Reiniciar numeração desta empresa</button></section>
  <section class="card system-card"><h2>Backup geral</h2>
  <p class="muted">Inclui banco de dados, anexos e arquivos da aplicação. O Debian guarda os 3 backups completos mais recentes. Baixe uma cópia para guardar fora do servidor.</p>
  <button id="create-backup" class="primary">Gerar backup agora</button>
@@ -92,17 +96,32 @@ async function loadBackupList(){
 }
 
 function bindSystemPage(){
- const status=$('#order-counter-status'),reset=$('#reset-order-counter');
- guard(async()=>{
-  const counter=await api('order-counter');
-  if(!status.isConnected)return;
-  status.textContent='Série '+counter.series+' · Próximo número: '+String(counter.next).padStart(6,'0');
-  reset.disabled=false;
- })();
+ const status=$('#order-counter-status'),reset=$('#reset-order-counter'),select=$('#order-counter-company');
+ async function showCounter(){
+  const selected=select.value;
+  counterCompany=selected;
+  reset.disabled=true;
+  status.textContent=selected?'Consultando numeração…':'Escolha a empresa para consultar a sequência.';
+  if(!selected)return;
+  try{
+   const counter=await api('clients/'+selected+'/order-counter');
+   if(!status.isConnected||selected!==select.value)return;
+   status.textContent='Próxima ordem: '+num({order_company_id:Number(selected),order_series:counter.series,order_number:counter.next});
+   reset.disabled=false;
+  }catch(error){
+   if(status.isConnected&&selected===select.value)status.textContent=error.status===404?'Atualize o HUB no Debian para controlar a numeração por empresa.':error.message;
+  }
+ }
+ select.onchange=showCounter;
+ void showCounter();
  reset.onclick=()=>{
+  const selected=select.value;
+  const client=(data.clients||[]).find(row=>String(row.id)===selected);
+  if(!client)return;
   const key=crypto.randomUUID();
-  confirmSystemAction('Reiniciar numeração das OS','A próxima ordem será 000001 em uma nova série. As ordens já emitidas conservarão seus números.',
-   ()=>api('order-counter',{method:'POST',body:{confirm:'REINICIAR'},headers:{'Idempotency-Key':key}}),bindSystemPage,'REINICIAR');
+  confirmSystemAction('Reiniciar numeração da empresa',
+   `A próxima OS de <strong>${esc(client.name)}</strong> será 000001 em uma nova série. Os números já emitidos e as sequências das outras empresas ficam preservados.`,
+   ()=>api('clients/'+selected+'/order-counter',{method:'POST',body:{confirm:'REINICIAR'},headers:{'Idempotency-Key':key}}),showCounter,'REINICIAR');
  };
  const create=$('#create-backup'),message=$('#backup-status');
  create.onclick=guard(async()=>{

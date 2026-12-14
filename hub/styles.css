@@ -81,3 +81,7 @@ html[data-theme=dark] body .signature-dialog canvas{background:#fff}
 html[data-theme=dark] body .badge{background:#163c37;color:#bcf5df}
 html[data-theme=dark] body .badge.warning{background:#4d3722;color:#ffdfaa}
 }
+
+.order-status-tabs{gap:6px;margin:12px 0}
+.order-status-tabs span{padding:2px 6px;border-radius:12px;background:var(--wine-soft);font-size:.72rem}
+.order-status-select{min-width:148px;min-height:36px;font-size:.8rem;padding-block:6px}

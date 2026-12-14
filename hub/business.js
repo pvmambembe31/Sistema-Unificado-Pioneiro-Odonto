@@ -104,7 +104,7 @@ async function printServiceOrder(order){
   title:'Ordem de serviço',number:num(order),date:humanDate(order.date),
   meta:[...documentMeta(client,{...equipment,...order}),['Equipamento',order.equipment_name||equipment?.name,'wide'],
    ['Marca / modelo',[order.brand||equipment?.brand,order.model||equipment?.model].filter(Boolean).join(' / ')],
-   ['Número de série',order.serial||equipment?.serial],['Tipo de atendimento',order.type],['Situação',order.status]],
+   ['Número de série',order.serial||equipment?.serial],['Tipo de atendimento',order.type],['Situação',order.document_status||order.status]],
   blocks,signatures:['Técnico responsável','Responsável pelo cliente']
  },{kind:'orders',id:order.id,version:order.version,write:can('orders',true),names:[order.technician,client?.contact]});
 }
@@ -126,7 +126,7 @@ function trashPage(){
 }
 
 function trashLabel(row){
- return row.kind==='orders'?num({id:row.record_id}):row.label;
+ return row.kind==='orders'&&!row.label.startsWith('OS-')?num({id:row.record_id}):row.label;
 }
 
 function confirmTrashPurge(rows, all=false){

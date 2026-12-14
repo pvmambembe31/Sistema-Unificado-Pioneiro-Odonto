@@ -64,6 +64,15 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   assert.equal(await page.locator('#listing [data-os]').count(),1);
   const savedOrder=await page.evaluate(async()=>(await api('orders'))[0]);
   assert.equal(savedOrder.issue,'O equipamento foi revisado. Os testes foram feitos. Dabi ABC123.');
+  await page.locator('#company-central').click();
+  await page.locator('[data-order-tab="Aberta"]').click();
+  const statusSelect=page.locator('[data-order-status]');
+  await statusSelect.selectOption('Aguardando peça');
+  await page.getByText(/Situação da OS-.* atualizada/).waitFor();
+  assert.equal(await page.locator('[data-order-tab="Aguardando peça"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await statusSelect.inputValue(),'Aguardando peça');
+  await page.locator('[data-order-tab="Aberta"]').click();
+  assert.equal(await statusSelect.count(),0);
   await page.unroute('**/api/proofread');
   await page.locator('nav [data-nav="stock"]').click();await page.locator('[data-new="stock"]').click();await page.locator('#field-name').fill('Mangueira');await page.locator('#field-sku').fill('M1');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.locator('[data-move]').click();await page.locator('#field-quantity').fill('5');await page.locator('#field-reason').fill('Compra');await page.getByRole('button',{name:'Salvar registro',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.locator('td .badge').filter({hasText:'5'}).waitFor();
@@ -72,6 +81,11 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.locator('#kind').selectOption('equipment');await page.locator('#report-form button[type="submit"]').click();await page.locator('.report-document h2').filter({hasText:'Inventário dos clientes'}).waitFor();assert.match(await page.locator('.report-document').innerText(),/ABC123/);
   await page.locator('nav [data-nav="users"]').click();await page.locator('#new-user').click();await page.locator('#u-name').fill('Técnico teste');await page.locator('#u-username').fill('tech');await page.locator('#u-password').fill(password);await page.locator('[data-perm="orders"][value="write"]').check();await page.getByRole('button',{name:'Criar acesso',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});await page.getByRole('cell',{name:'Técnico teste',exact:true}).waitFor();
   await page.locator('nav [data-nav="system"]').click();
+  await page.locator('#order-counter-company').selectOption(String(savedOrder.client_id));
+  await page.locator('#reset-order-counter').click();
+  await page.locator('#system-confirm-text').fill('REINICIAR');
+  await page.locator('#system-confirm button[type=submit]').click();
+  await page.getByText(/Próxima ordem: OS-E.*-S02-000001/).waitFor();
   await page.locator('#create-backup').click();
   const deleteBackup=page.locator('[data-delete-backup]').first();
   await deleteBackup.waitFor();

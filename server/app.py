@@ -31,6 +31,7 @@ ORIGINS = {x.strip() for x in os.environ.get('HUB_ORIGINS', '').split(',') if x.
 MODULES = {'clients', 'equipment', 'orders', 'stock', 'movements', 'finance', 'employees', 'reports', 'documents'}
 FORM_KINDS={'purchase_orders','preventive','withdrawals','sales_inventory'}
 MODULES.update(FORM_KINDS | {'access_control'})
+ORDER_STATUSES = ('Aberta','Em andamento','Aguardando peça','Concluída','Cancelada')
 FIELDS = {
  'clients': {'name','document','contact','phone','email','address','contract','notes'},
  'equipment': {'client_id','unit','room','name','brand','model','serial','asset_tag','status','notes'},
@@ -136,7 +137,7 @@ def validate(c,kind,body):
  if d.get('date'):
   try: dt.date.fromisoformat(d['date'])
   except (ValueError,TypeError): raise APIError(422,'Data inválida.')
- if kind=='orders' and d['status'] not in ['Aberta','Em andamento','Aguardando peça','Concluída','Cancelada']: raise APIError(422,'Situação de OS inválida.')
+ if kind=='orders' and d['status'] not in ORDER_STATUSES: raise APIError(422,'Situação de OS inválida.')
  if kind=='finance':
   if d['type'] not in ['Receita','Despesa'] or d['status'] not in ['Pendente','Pago']: raise APIError(422,'Lançamento inválido.')
   try: d['amount_cents']=int(d['amount_cents'])
@@ -218,12 +219,19 @@ def check_balances(c):
   balance=sum(json.loads(r['data'])['quantity'] for r in c.execute("SELECT data FROM records WHERE kind='movements' AND deleted_at IS NULL") if json.loads(r['data'])['stock_id']==stock['id'])
   if balance<0:raise APIError(409,'A operação deixaria um saldo de estoque negativo. Registre a compensação antes de continuar.')
 
+def order_display_name(order):
+ if order.get('order_company_id'):
+  return f"OS-E{order['order_company_id']:04d}-S{order['order_series']:02d}-{order['order_number']:06d}"
+ suffix=f" · Série {order['order_series']}" if order.get('order_series',1)>1 else ''
+ return f"OS-{order.get('order_number',order['id']):06d}{suffix}"
+
 def send_to_trash(c,u,kind,rid,version,cascade):
  plan=deletion_plan(c,u,kind,rid)
  if kind!='documents' and str(plan[0][1]['version'])!=version:raise APIError(409,'O cadastro mudou. Atualize os dados antes de excluir.')
  if len(plan)>1 and not cascade:raise APIError(409,'Confirme também a exclusão dos registros vinculados.')
  batch=secrets.token_hex(16);stamp=now();root=plan[0][1]
  label=root['name'] if kind=='documents' else str(json.loads(root['data']).get('name') or json.loads(root['data']).get('description') or f'{kind} #{rid}')
+ if kind=='orders':label=order_display_name(record(root))
  for table,row in plan:
   if table=='records':c.execute('UPDATE records SET deleted_at=?,dedupe=NULL,version=version+1 WHERE id=?',(stamp,row['id']))
   else:c.execute('UPDATE documents SET deleted_at=? WHERE id=?',(stamp,row['id']))
@@ -345,7 +353,10 @@ def save_order_photos(c,u,rid,version,photos):
   raise APIError(409,'A OS mudou. Reabra as fotos para ver a versão atual antes de salvar.')
  if photos!=bundle['photos']:
   c.execute('INSERT INTO order_photos (order_id,photos) VALUES (?,?) ON CONFLICT(order_id) DO UPDATE SET photos=excluded.photos',(rid,json.dumps(photos,ensure_ascii=False)))
-  c.execute('UPDATE records SET version=version+1,updated=? WHERE id=?',(now(),rid))
+  row=c.execute('SELECT data FROM records WHERE id=?',(rid,)).fetchone()
+  values=json.loads(row['data'])
+  values.pop('document_status',None)
+  c.execute('UPDATE records SET data=?,version=version+1,updated=? WHERE id=?',(json.dumps(values),now(),rid))
   audit(c,u,'photos','orders',rid)
  return {'version':get_record(c,rid,'orders')['version']}
 
@@ -425,22 +436,37 @@ def proofread(body):
  finally:
   PROOFREAD_SLOTS.release()
 
-def order_counter(c):
- row=c.execute("SELECT value FROM hub_settings WHERE key='order_counter'").fetchone()
- if row:return json.loads(row['value'])
- # Na primeira instalação, continua acima dos IDs antigos, incluindo os que já foram excluídos.
- seq=c.execute("SELECT seq FROM sqlite_sequence WHERE name='records'").fetchone()
- return {'series':1,'next':(seq['seq'] if seq else 0)+1}
+def order_counter(c,client_id):
+ get_record(c,client_id,'clients')
+ row=c.execute('SELECT value FROM hub_settings WHERE key=?',(f'order_counter:{client_id}',)).fetchone()
+ return json.loads(row['value']) if row else {'series':1,'next':1}
 
-def set_order_counter(c,counter):
- c.execute("INSERT INTO hub_settings VALUES('order_counter',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(counter),))
+def set_order_counter(c,client_id,counter):
+ c.execute('INSERT INTO hub_settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+  (f'order_counter:{client_id}',json.dumps(counter)))
 
-def reset_order_counter(c,u):
- old=order_counter(c)
+def reset_order_counter(c,u,client_id):
+ old=order_counter(c,client_id)
  counter={'series':old['series']+1,'next':1}
- set_order_counter(c,counter)
- audit(c,u,'reset-sequence','orders',None)
+ set_order_counter(c,client_id,counter)
+ audit(c,u,'reset-order-sequence','clients',client_id)
  return counter
+
+def change_order_status(c,u,rid,status,version):
+ order=get_record(c,rid,'orders')
+ if str(order['version'])!=version:
+  raise APIError(409,'A OS mudou. Atualize a lista antes de alterar a situação.')
+ if order['status']==status:return order
+ row=c.execute('SELECT data FROM records WHERE id=?',(rid,)).fetchone()
+ values=json.loads(row['data'])
+ signed=c.execute("SELECT 1 FROM document_signatures WHERE kind='orders' AND record_id=? LIMIT 1",(rid,)).fetchone()
+ if signed:
+  # A fila operacional pode mudar sem reescrever a situação já apresentada no PDF assinado.
+  values.setdefault('document_status',order['status'])
+ values['status']=status
+ c.execute('UPDATE records SET data=?,version=version+1,updated=? WHERE id=?',(json.dumps(values),now(),rid))
+ audit(c,u,'order-status','orders',rid)
+ return get_record(c,rid,'orders')
 
 BACKUP_NAME=re.compile(r'backup-[0-9]{8}-[0-9]{6}(?:-[a-f0-9]{8})?\.tar\.gz')
 
@@ -556,11 +582,22 @@ def app(environ,start_response):
     c.execute('UPDATE sessions SET expires=0 WHERE token=?',(hashed,));return send(200,{'ok':True,'persistent':True})
    if path=='/api/logout' and method=='POST':
     c.execute('DELETE FROM sessions WHERE token=?',(hashed,)); return send(200,{'ok':True})
-   if path=='/api/order-counter' and method in ('GET','POST'):
+   counter_route=re.fullmatch(r'/api/clients/([0-9]+)/order-counter',path)
+   if counter_route and method in ('GET','POST'):
     require_ti(u)
-    if method=='GET':return send(200,order_counter(c))
+    cid=int(counter_route[1])
+    if method=='GET':return send(200,order_counter(c,cid))
     if body.get('confirm')!='REINICIAR':raise APIError(422,'Digite REINICIAR para confirmar.')
-    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),hashlib.sha256((method+path).encode()+raw).hexdigest(),lambda:reset_order_counter(c,u))
+    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),hashlib.sha256((method+path).encode()+raw).hexdigest(),lambda:reset_order_counter(c,u,cid))
+    return send(200,result)
+   status_route=re.fullmatch(r'/api/orders/([0-9]+)/status',path)
+   if status_route and method=='PUT':
+    require(u,'orders',True);require(u,'clients')
+    status=body.get('status')
+    if status not in ORDER_STATUSES or set(body)!={'status'}:raise APIError(422,'Escolha uma situação válida.')
+    rid=int(status_route[1]);version=environ.get('HTTP_IF_MATCH','')
+    fingerprint=hashlib.sha256((method+path+version).encode()+raw).hexdigest()
+    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),fingerprint,lambda:change_order_status(c,u,rid,status,version))
     return send(200,result)
    if path=='/api/backups' and method in ('GET','POST'):
     require_ti(u)
@@ -759,15 +796,19 @@ def app(environ,start_response):
     photos=validate_order_photos(body) if new_order and 'photos' in body else []
     fields={k:v for k,v in body.items() if k!='photos'} if new_order else body
     d=validate(c,kind,fields)
-    if kind=='orders':
-     if rid:
-      old_order=get_record(c,rid,kind)
-      for field in ('order_number','order_series'):
-       if field in old_order:d[field]=old_order[field]
-     else:
-      counter=order_counter(c)
-      d.update(order_number=counter['next'],order_series=counter['series'])
-      set_order_counter(c,{'series':counter['series'],'next':counter['next']+1})
+    if kind=='orders' and rid:
+     old_order=get_record(c,rid,kind)
+     if old_order.get('order_company_id') and d['client_id']!=old_order['order_company_id']:
+      raise APIError(422,'A empresa de uma OS numerada não pode ser alterada.')
+     for field in ('order_number','order_series','order_company_id'):
+      if field in old_order:d[field]=old_order[field]
+     changed=any(old_order.get(key,'')!=d.get(key,'') for key in FIELDS['orders'])
+     if not changed and 'document_status' in old_order:d['document_status']=old_order['document_status']
+    if kind=='orders' and not rid:
+     cid=d['client_id']
+     counter=order_counter(c,cid)
+     d.update(order_number=counter['next'],order_series=counter['series'],order_company_id=cid)
+     set_order_counter(c,cid,{'series':counter['series'],'next':counter['next']+1})
     if kind=='movements':
      balance=sum(json.loads(m['data'])['quantity'] for m in c.execute("SELECT data FROM records WHERE kind='movements' AND deleted_at IS NULL") if json.loads(m['data'])['stock_id']==d['stock_id'])
      if balance+d['quantity']<0: raise APIError(409,'Estoque insuficiente.')

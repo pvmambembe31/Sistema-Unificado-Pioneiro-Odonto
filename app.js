@@ -43,13 +43,36 @@ async function refresh(){
 }
 function table(columns,rows){return `<div class="table-wrap"><table><thead><tr>${columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${columns.length}" class="empty">Nenhum registro encontrado.</td></tr>`}</tbody></table></div>`;}
 function recordName(kind,id){return data[kind]?.find(x=>x.id===Number(id))?.name||'—';}
-const num=o=>'OS-'+String(o.order_number??o.id).padStart(6,'0')+(o.order_series>1?' · Série '+o.order_series:'');
+const ORDER_STATUSES=['Aberta','Em andamento','Aguardando peça','Concluída','Cancelada'];
+const orderTabs=new Map();
+const padOrder=(number,places=6)=>String(number).padStart(places,'0');
+function num(order){
+ if(order.order_company_id)return `OS-E${padOrder(order.order_company_id,4)}-S${padOrder(order.order_series,2)}-${padOrder(order.order_number)}`;
+ return 'OS-'+padOrder(order.order_number??order.id)+(order.order_series>1?' · Série '+order.order_series:'');
+}
+function companyOrders(id){return (data.orders||[]).filter(order=>String(order.client_id)===String(id));}
+function ordersForTab(id,rows=companyOrders(id)){
+ const selected=orderTabs.get(Number(id));
+ return selected?rows.filter(order=>order.status===selected):rows;
+}
+function orderStatusTabs(id){
+ const rows=companyOrders(id),active=orderTabs.get(Number(id))||'';
+ const tabs=[['','Todas'],['Aberta','Em aberto'],['Em andamento','Em andamento'],['Aguardando peça','Aguardando peças'],['Concluída','Concluídas'],['Cancelada','Canceladas']];
+ return `<div class="tabs order-status-tabs" role="group" aria-label="Filtrar OS por situação">
+ ${tabs.map(([value,label])=>`<button type="button" data-order-tab="${esc(value)}" data-company-id="${Number(id)}"
+ aria-pressed="${value===active}" class="${value===active?'active':''}">${label} <span>${value?rows.filter(order=>order.status===value).length:rows.length}</span></button>`).join('')}</div>`;
+}
+function orderStatusControl(order){
+ if(!can('orders',true))return `<span class="badge ${order.status==='Concluída'?'':'warning'}">${esc(order.status)}</span>`;
+ return `<select class="order-status-select" data-order-status="${order.id}" aria-label="${esc('Situação da '+num(order))}">
+ ${ORDER_STATUSES.map(status=>`<option ${status===order.status?'selected':''}>${esc(status)}</option>`).join('')}</select>`;
+}
 function editBtn(kind,r){return can(kind,true)?`<button data-edit="${kind}" data-id="${r.id}">Editar</button> ${deleteButton(kind,r)}`:'';}
 function list(kind,rows=data[kind]||[]){
  if(BUSINESS[kind])return businessList(kind,rows);
  if(kind==='clients')return table(['Cliente','Contato','Contrato',''],rows.map(r=>[`<strong>${esc(r.name)}</strong><div class="muted">${esc(r.document)}</div>`,esc(r.phone||r.email),esc(r.contract||'—'),`<button data-client="${r.id}">Abrir cadastro</button> ${deleteButton(kind,r)}`]));
  if(kind==='equipment')return table(['Equipamento','Cliente / local','Marca / modelo','Nº de série',''],rows.map(r=>[esc(r.name),`${esc(recordName('clients',r.client_id))}<div class="muted">${esc(r.unit)} · ${esc(r.room)}</div>`,`${esc(r.brand)} / ${esc(r.model)}`,esc(r.serial),editBtn(kind,r)]));
- if(kind==='orders')return table(['Ordem','Cliente / equipamento','Data','Técnico','Situação',''],rows.map(r=>[`<strong>${num(r)}</strong>`,`${esc(recordName('clients',r.client_id))}<div class="muted">${esc(recordName('equipment',r.equipment_id))}</div>`,esc(r.date),esc(r.technician||'—'),`<span class="badge ${r.status==='Concluída'?'':'warning'}">${esc(r.status)}</span>`,`<button data-os="${r.id}">Ver / imprimir</button> <button data-os-photos="${r.id}">Fotos</button> ${editBtn(kind,r)}`]));
+ if(kind==='orders')return table(['Ordem','Cliente / equipamento','Data','Técnico','Situação',''],rows.map(r=>[`<strong>${num(r)}</strong>`,`${esc(recordName('clients',r.client_id))}<div class="muted">${esc(recordName('equipment',r.equipment_id))}</div>`,esc(r.date),esc(r.technician||'—'),orderStatusControl(r),`<button data-os="${r.id}">Ver / imprimir</button> <button data-os-photos="${r.id}">Fotos</button> ${editBtn(kind,r)}`]));
  if(kind==='stock')return table(['Peça / material','Código','Saldo','Mínimo',''],rows.map(r=>[esc(r.name),esc(r.sku),`<span class="badge ${r.quantity<=r.minimum?'warning':''}">${r.quantity} ${esc(r.unit)}</span>`,esc(r.minimum),`${editBtn(kind,r)} ${can('stock',true)?`<button data-move="${r.id}">Entrada / saída</button>`:''}`]));
  if(kind==='finance')return table(['Descrição','Cliente','Data','Tipo','Valor','Situação',''],rows.map(r=>[esc(r.description),esc(recordName('clients',r.client_id)),esc(r.date),esc(r.type),esc(money(r.amount_cents)),esc(r.status),editBtn(kind,r)]));
  if(kind==='employees')return table(['Funcionário','Cargo','Contato','Situação',''],rows.map(r=>[esc(r.name),esc(r.job),esc(r.email||r.phone),esc(r.active||'Ativo'),editBtn(kind,r)]));
@@ -71,7 +94,11 @@ function clientPage(){
  let content='';
  if(clientTab==='summary')content=`<div class="grid">${[['Documento',c.document],['Contato',c.contact],['Telefone',c.phone],['E-mail',c.email],['Endereço',c.address],['Contrato / licitação',c.contract]].map(([a,b])=>`<div><p class="muted">${a}</p><strong>${esc(b||'—')}</strong></div>`).join('')}</div><p>${esc(c.notes)}</p>${editBtn('clients',c)}`;
  else if(clientTab==='documents')content=`<p class="muted">Envie fotos de notas fiscais, PDFs e registros técnicos. Notas fiscais exigem acesso ao financeiro.</p>${can('documents',true)?`<form id="upload-form"><label for="category">Tipo de documento</label><select id="category"><option value="technical">Registro técnico</option>${can('finance',true)?'<option value="fiscal">Nota fiscal / financeiro</option>':''}</select><label for="upload-file">Arquivo (até 15 MB)</label><input id="upload-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><div class="actions"><button class="primary">Guardar documento</button></div></form>`:''}${table(['Arquivo','Categoria','Enviado em',''],(data.documents||[]).map(d=>[esc(d.name),d.category==='fiscal'?'Fiscal':'Técnico',esc(d.created.slice(0,10)),`<button data-download="${d.id}">Baixar</button> ${deleteButton('documents',d)}`]))}`;
- else content=`${can(clientTab,true)?`<div class="actions"><button class="primary" data-new="${clientTab}">+ Adicionar</button></div>`:''}${list(clientTab,(data[clientTab]||[]).filter(r=>r.client_id===clientId))}`;
+ else {
+  const rows=(data[clientTab]||[]).filter(r=>r.client_id===clientId);
+  const add=can(clientTab,true)?`<div class="actions"><button class="primary" data-new="${clientTab}">+ Adicionar</button></div>`:'';
+  content=clientTab==='orders'?add+orderStatusTabs(clientId)+list('orders',ordersForTab(clientId,rows)):add+list(clientTab,rows);
+ }
  return `<button class="no-print" data-nav="clients">← Todos os clientes</button><h1>${esc(c.name)}</h1><p class="muted">${esc(c.contract||'Cadastro e histórico de atendimento')}</p><div class="tabs">${visible.map(([k,v])=>`<button data-tab="${k}" class="${clientTab===k?'active':''}">${v}</button>`).join('')}</div><section class="card">${content}</section>`;
 }
 const reportKinds={orders:'Ordens de serviço',finance:'Financeiro',equipment:'Inventário dos clientes',stock:'Posição de estoque',full:'Relatório gerencial completo'};
@@ -126,7 +153,8 @@ function myAccount(){
 function listingRows(kind){
  const rows=data[kind]||[];
  if(!(kind in companyFilters))return rows;
- return rows.filter(row=>String(row.client_id)===companyFilters[kind]);
+ const filtered=rows.filter(row=>String(row.client_id)===companyFilters[kind]);
+ return kind==='orders'?ordersForTab(companyFilters.orders,filtered):filtered;
 }
 function modulePage(kind){
  const scoped=kind in companyFilters;
@@ -138,6 +166,7 @@ function modulePage(kind){
  return `<div class="card module-card"><h2>${labels[kind]}</h2>
  ${help[kind]?`<p class="muted">${help[kind]}</p>`:''}<div class="list-tools">${selector}
  <input class="search" id="search" aria-label="Buscar registros" placeholder="Buscar neste módulo." ${scoped&&!companyFilters[kind]?'disabled':''}></div>
+ ${kind==='orders'&&companyFilters.orders?orderStatusTabs(companyFilters.orders):''}
  <div id="listing">${scoped&&!companyFilters[kind]?'<p class="empty">Escolha a empresa para ver os registros.</p>':list(kind,listingRows(kind))}</div>
  ${scoped&&companyFilters[kind]?'<button id="company-central">Abrir aba da empresa</button>':''}</div>`;
 }
@@ -147,7 +176,7 @@ function render(){
  const navigation=groups.map(([label,items])=>{items=items.filter(k=>nav.includes(k));return items.length?`<div class="nav-group"><span>${label}</span>${items.map(k=>`<button data-nav="${k}" class="${view===k||(view==='client'&&k==='clients')?'active':''}">${icon(k)}<span>${labels[k]}</span></button>`).join('')}</div>`:'';}).join('');
  let content=view==='dashboard'?dashboard():view==='client'?clientPage():view==='reports'?reportsPage():view==='users'?usersPage():view==='trash'?trashPage():view==='system'?systemPage():modulePage(view);
  const initials=user.name.split(' ').map(x=>x[0]).slice(0,2).join('');
- $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.5</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
+ $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.6</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
  bind();
 }
 const FIELDS={purchase_orders:[],preventive:[],withdrawals:[],sales_inventory:[],
@@ -189,6 +218,10 @@ function form(kind,r={},options={}){
  };
  if(kind==='orders'){
   const filterEquipment=()=>{const s=$('#field-equipment_id');for(const o of s.options)o.hidden=!!o.value&&o.dataset.clientId!==$('#field-client_id').value;if(s.selectedOptions[0]?.hidden)s.value='';};$('#field-client_id').onchange=filterEquipment;filterEquipment();
+  if(r.order_company_id){
+   const selector=$('#field-client_id');
+   for(const option of selector.options)option.disabled=String(r.order_company_id)!==option.value;
+  }
  }
  if($('#field-client_id')&&can('clients',true)){
   const add=document.createElement('button');add.type='button';add.className='text-button inline-new-client';add.textContent='Cadastrar novo cliente';$('#field-client_id').after(add);
@@ -315,8 +348,38 @@ function newUser(){
 function bindOrderPhotoButtons(scope=document){
  scope.querySelectorAll('[data-os-photos]').forEach(button=>button.onclick=guard(()=>editOrderPhotos(Number(button.dataset.osPhotos))));
 }
+function bindOrderStatus(scope=document){
+ scope.querySelectorAll('[data-order-tab]').forEach(button=>button.onclick=()=>{
+  orderTabs.set(Number(button.dataset.companyId),button.dataset.orderTab);
+  render();
+ });
+ scope.querySelectorAll('[data-order-status]').forEach(select=>select.onchange=async()=>{
+  const order=(data.orders||[]).find(row=>row.id===Number(select.dataset.orderStatus));
+  if(!order||select.disabled||select.value===order.status)return;
+  const newStatus=select.value;
+  select.disabled=true;
+  try{
+   const updated=await api('orders/'+order.id+'/status',{method:'PUT',body:{status:newStatus},headers:{
+    'Idempotency-Key':crypto.randomUUID(),'If-Match':String(order.version)
+   }});
+   const cached=(data.orders||[]).find(row=>row.id===updated.id);
+   if(cached&&cached.version<=updated.version)Object.assign(cached,updated);
+   const current=view==='orders'?Number(companyFilters.orders):view==='client'&&clientTab==='orders'?clientId:null;
+   if(current===updated.client_id){
+    if(orderTabs.get(current))orderTabs.set(current,newStatus);
+    render();
+   }
+   toast('Situação da '+num(updated)+' atualizada.'+(updated.document_status&&updated.document_status!==updated.status?' O PDF assinado foi preservado.':''));
+  }catch(error){
+   select.value=order.status;
+   if(error.status===409)await refresh().catch(()=>{});
+   toast(error.status===404?'Atualize o HUB no Debian para mudar a situação pela lista.':error.message);
+  }finally{select.disabled=false;}
+ });
+}
 function bind(){
  bindOrderPhotoButtons();
+ bindOrderStatus();
  document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=guard(async()=>{view=b.dataset.nav;clientId=null;report=null;render();}));
  document.querySelectorAll('[data-new]').forEach(b=>b.onclick=()=>form(b.dataset.new));
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>form(b.dataset.edit,data[b.dataset.edit].find(r=>r.id===Number(b.dataset.id))));
@@ -334,7 +397,7 @@ function bind(){
  if($('#company-central'))$('#company-central').onclick=guard(()=>openClient(companyFilters[view],view));
  bindTheme();
  if(view==='system')bindSystemPage();
- if($('#search'))$('#search').oninput=e=>{const q=e.target.value.toLocaleLowerCase('pt-BR');$('#listing').innerHTML=list(view,listingRows(view).filter(r=>Object.values(r).join(' ').toLocaleLowerCase('pt-BR').includes(q)));bindListing();};
+ if($('#search'))$('#search').oninput=e=>{const q=e.target.value.toLocaleLowerCase('pt-BR');$('#listing').innerHTML=list(view,listingRows(view).filter(r=>(Object.values(r).join(' ')+(view==='orders'?' '+num(r):'')).toLocaleLowerCase('pt-BR').includes(q)));bindListing();};
  if($('#upload-form')){let uploadKey=crypto.randomUUID();$('#upload-file').onchange=()=>uploadKey=crypto.randomUUID();$('#category').onchange=()=>uploadKey=crypto.randomUUID();$('#upload-form').onsubmit=async e=>{e.preventDefault();e.submitter.disabled=true;try{const file=$('#upload-file').files[0];if(!file||file.size>15*1024*1024)throw Error('Selecione um arquivo de até 15 MB.');await api('documents/upload',{method:'POST',body:file,headers:{'Content-Type':file.type,'X-File-Name':encodeURIComponent(file.name),'X-Client-Id':String(clientId),'X-Category':$('#category').value,'Idempotency-Key':uploadKey}});await loadDocs();render();toast('Documento guardado.');}catch(err){toast(err.message);e.submitter.disabled=false;}};}
 
  if($('#report-form'))$('#report-form').onsubmit=async e=>{e.preventDefault();reportDraft=Object.fromEntries(new FormData(e.target));if(reportDraft.start>reportDraft.end){toast('A data inicial precisa ser anterior à data final.');return;}const btn=$('#report-form button[type="submit"]');btn.disabled=true;try{const result=await api('reports?'+new URLSearchParams(reportDraft));report={...result,kind:result.kind||reportDraft.kind};render();$('.report-document')?.scrollIntoView({behavior:'smooth',block:'start'});}catch(err){toast(err.message);}finally{btn.disabled=false;}};
@@ -344,7 +407,7 @@ function bind(){
  bindBusinessActions();
  if(view==='users'){guard(loadUsers)();if($('#new-user'))$('#new-user').onclick=newUser;if($('#edit-permissions'))$('#edit-permissions').onclick=guard(editPermissions);}
 }
-function bindListing(){bindBusinessActions();bindOrderPhotoButtons($('#listing'));document.querySelectorAll('#listing [data-client]').forEach(b=>b.onclick=guard(()=>openClient(b.dataset.client)));document.querySelectorAll('#listing [data-edit]').forEach(b=>b.onclick=()=>form(b.dataset.edit,data[b.dataset.edit].find(r=>r.id===Number(b.dataset.id))));document.querySelectorAll('#listing [data-os]').forEach(b=>b.onclick=guard(()=>showOS(Number(b.dataset.os))));document.querySelectorAll('#listing [data-move]').forEach(b=>b.onclick=()=>form('movements',{stock_id:b.dataset.move}));}
+function bindListing(){bindBusinessActions();bindOrderStatus($('#listing'));bindOrderPhotoButtons($('#listing'));document.querySelectorAll('#listing [data-client]').forEach(b=>b.onclick=guard(()=>openClient(b.dataset.client)));document.querySelectorAll('#listing [data-edit]').forEach(b=>b.onclick=()=>form(b.dataset.edit,data[b.dataset.edit].find(r=>r.id===Number(b.dataset.id))));document.querySelectorAll('#listing [data-os]').forEach(b=>b.onclick=guard(()=>showOS(Number(b.dataset.os))));document.querySelectorAll('#listing [data-move]').forEach(b=>b.onclick=()=>form('movements',{stock_id:b.dataset.move}));}
 document.addEventListener('invalid',event=>{
  const form=event.target.form;
  if(form?.id==='record-form'){
