@@ -41,7 +41,8 @@ O HTTPS usa Tailscale Funnel em porta livre 8443 ou 10000. Nao altera a rota 443
 Pode haver uma autorizacao adicional do Tailscale se o Funnel nao estiver habilitado para o servidor.
 Esta atualizacao corrige as contas iniciais rachel/diretor para paulovictor/flavio, mantendo os mesmos IDs e dados. As novas senhas iniciais tem 8 caracteres. Depois dessa migracao, reexecutar preserva as senhas existentes.
 
-Novidade 3.4: corretor de portugues LanguageTool local. O Debian precisa de internet na primeira instalacao para baixar o LanguageTool e preparar o Java, se necessario.
+Novidade 3.4.1: o atualizador baixa o LanguageTool pelos espelhos MacPorts, com verificacao do SHA-256 oficial.
+Recurso 3.4: corretor de portugues LanguageTool local. O Debian precisa de internet na primeira instalacao para baixar o LanguageTool e preparar o Java, se necessario.
 Recurso 3.3.1: duas fotos lado a lado na OS e paginas extras identificadas como continuacao.
 Recurso 3.3: fotos no formulario de criacao da OS; exclusao definitiva e limpeza da lixeira.
 Recurso 3.2: fotos com legenda na ordem de servico, salvas no Debian e incluidas no PDF.
@@ -59,7 +60,7 @@ Este pacote foi validado localmente; a instalacao so e confirmada apos sua execu
    if name.endswith('.bat'):content=content.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')
    z.writestr(name,content)
   z.write(pyz,arcname=pyz.name);z.writestr('Pioneiro-Debian.sha256',sha);z.writestr('LEIA-ME.txt',instructions)
- update=OUT/'Pioneiro-Atualizar-HUB-v3.4.zip'
+ update=OUT/'Pioneiro-Atualizar-HUB-v3.4.1.zip'
  with zipfile.ZipFile(package) as source,zipfile.ZipFile(update,'w',zipfile.ZIP_DEFLATED) as z:
   for entry in source.infolist():z.writestr(entry,source.read(entry.filename))
   z.writestr('Atualizar-Pioneiro.bat',(ROOT/'deploy/Instalar-Pioneiro.bat').read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))

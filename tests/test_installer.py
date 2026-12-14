@@ -28,6 +28,24 @@ class InstallerTest(unittest.TestCase):
   self.assertEqual(installer.choose_funnel_port(config),8443)
   config['Web']['host:8443']['Handlers']['/another']={'Proxy':'http://127.0.0.1:9999'}
   self.assertEqual(installer.choose_funnel_port(config),10000)
+ def test_languagetool_download_retries_403_and_rejects_corrupt_copy(self):
+  import io
+  from urllib.error import HTTPError
+  from unittest.mock import patch
+  good=b'original'
+  bad=b'modified'
+  sources=installer.LT_SOURCES[:3]
+  blocked=HTTPError(sources[0][1],403,'Forbidden',None,None)
+  damaged=io.BytesIO(bad);damaged.headers={'Content-Length':str(len(bad))}
+  original=io.BytesIO(good);original.headers={'Content-Length':str(len(good))}
+  with tempfile.TemporaryDirectory() as temporary, patch.object(installer,'LT_SOURCES',sources), patch.object(installer,'LT_SIZE',len(good)), patch.object(installer,'LT_SHA256',hashlib.sha256(good).hexdigest()), patch.object(installer.urllib.request,'build_opener') as factory:
+   archive=Path(temporary)/'LanguageTool.zip'
+   fetch=factory.return_value.open
+   fetch.side_effect=[blocked,damaged,original]
+   installer.download_languagetool(archive)
+   self.assertEqual(archive.read_bytes(),good)
+   self.assertEqual([call.args[0] for call in fetch.call_args_list],[url for _,url in sources])
+
  def test_bundle_complete_hashes_and_no_keys(self):
   original=builder.OUT
   with tempfile.TemporaryDirectory() as temporary:

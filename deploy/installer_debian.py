@@ -1,5 +1,6 @@
 """Instalador autocontido. Executado pelo usuario com sudo no Debian."""
 import hashlib
+from http.client import HTTPException
 import importlib.util
 import io
 import json
@@ -47,6 +48,14 @@ def response(url,body=None,headers=None):
 
 LT_VERSION = '6.6'
 LT_SHA256 = '53600506b399bb5ffe1e4c8dec794fd378212f14aaf38ccef9b6f89314d11631'
+LT_ARCHIVE = 'LanguageTool-'+LT_VERSION+'.zip'
+LT_SIZE = 251998221
+LT_SOURCES = (
+ ('MacPorts', 'https://distfiles.macports.org/LanguageTool/'+LT_ARCHIVE),
+ ('espelho MacPorts dos EUA', 'https://bos.us.distfiles.macports.org/LanguageTool/'+LT_ARCHIVE),
+ ('espelho MacPorts da Europa', 'https://vie.at.distfiles.macports.org/LanguageTool/'+LT_ARCHIVE),
+ ('LanguageTool', 'https://languagetool.org/download/LanguageTool-stable.zip'),
+)
 LT_PORT = 43131
 LT_SERVICE = 'pioneiro-corretor.service'
 
@@ -57,6 +66,33 @@ def java_runtime():
   match=re.search(r'version "(\d+)',result.stderr+result.stdout)
   if result.returncode==0 and match and int(match.group(1))>=17:return str(java)
  return None
+
+def download_languagetool(archive):
+ opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+ failures=[]
+ for label,url in LT_SOURCES:
+  try:
+   print('Baixando o LanguageTool via '+label+' (240 MiB na primeira instalação)...',flush=True)
+   digest=hashlib.sha256()
+   total=0
+   with opener.open(url,timeout=45) as source, archive.open('wb') as out:
+    size=source.headers.get('Content-Length')
+    if size is not None and size!=str(LT_SIZE):
+     raise ValueError('tamanho anunciado diferente do original')
+    while chunk:=source.read(1024*1024):
+     total+=len(chunk)
+     if total>LT_SIZE:raise ValueError('tamanho maior que o original')
+     digest.update(chunk)
+     out.write(chunk)
+   if total!=LT_SIZE or digest.hexdigest()!=LT_SHA256:
+    raise ValueError('arquivo incompleto ou com SHA-256 diferente do original')
+   print('Integridade do LanguageTool confirmada.',flush=True)
+   return
+  except (OSError,ValueError,HTTPException) as error:
+   archive.unlink(missing_ok=True)
+   failures.append(f'{label}: {error}')
+   print(f'Fonte indisponível ({label}): {error}',flush=True)
+ raise RuntimeError('Nenhuma fonte entregou o arquivo original do LanguageTool. O HUB existente foi preservado. '+ ' | '.join(failures))
 
 def install_languagetool():
  existing=subprocess.run(['systemctl','is-active','--quiet',LT_SERVICE]).returncode==0
@@ -80,18 +116,9 @@ def install_languagetool():
  marker=installed/'.pioneiro-sha256'
  if not marker.is_file() or marker.read_text().strip()!=LT_SHA256:
   if installed.exists():raise RuntimeError('Já existe um diretório do corretor sem a verificação esperada.')
-  print('Baixando o LanguageTool do site oficial...',flush=True)
   with tempfile.TemporaryDirectory(prefix='lt-',dir=root) as tmp:
-   archive=Path(tmp)/'languagetool.zip'
-   digest=hashlib.sha256()
-   total=0
-   url='https://languagetool.org/download/'+folder+'.zip'
-   with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url,timeout=60) as source,archive.open('wb') as out:
-    while chunk:=source.read(1024*1024):
-     total+=len(chunk)
-     if total>512*1024*1024:raise RuntimeError('O download do corretor passou do limite esperado.')
-     digest.update(chunk);out.write(chunk)
-   if digest.hexdigest()!=LT_SHA256:raise RuntimeError('A integridade do download do LanguageTool não pôde ser confirmada.')
+   archive=Path(tmp)/LT_ARCHIVE
+   download_languagetool(archive)
    with zipfile.ZipFile(archive) as package:
     for name in package.namelist():
      member=Path(name)
