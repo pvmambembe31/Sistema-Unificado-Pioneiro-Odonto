@@ -182,9 +182,10 @@
    });
   }
   function scalePreview(){
-   if(!previewReady)return;
+   const page=preview.contentDocument?.documentElement;
+   if(!previewReady||!preview.isConnected||!page)return;
    const scale=Math.max(.1,Math.min(1,(preview.clientWidth-12)/834));
-   preview.contentDocument.documentElement.style.setProperty('--preview-scale',String(scale));
+   page.style.setProperty('--preview-scale',String(scale));
   }
   preview.onload=()=>{
    if(!preview.contentDocument?.querySelector('.doc-page'))return;

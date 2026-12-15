@@ -32,7 +32,6 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
    assert.ok(monthly.text.includes(fact),fact+' no relatório mensal');
   }
   assert.doesNotMatch(monthly.text,/Troca futura de válvula|Receitas registradas/);
-  await page.evaluate(id=>showOS(id),order.id);
   // Toque real emulado no Chrome e exportação pelo próprio botão disponível no celular.
   await page.setViewportSize({width:390,height:844});
   const cdp=await page.context().newCDPSession(page);
