@@ -331,6 +331,49 @@ class HubTest(unittest.TestCase):
   self.assertEqual(self.request('GET','me',token=self.admin)[0],200)
   self.assertEqual(self.request('POST','login',{'username':'admin','password':'Curta123'})[0],200)
   self.assertEqual(self.request('POST','account',{'new_password':'1234567'},self.admin)[0],422)
+ def test_contract_and_client_monthly_service_report(self):
+  client=self.client()
+  other=self.create('clients',{'name':'Outra empresa'})
+  coverage=[
+   {'category':'Atendimento presencial','coverage':'Incluído','name':'Técnico residente','details':'Segunda a sexta'},
+   {'category':'Equipamento','coverage':'À parte','name':'Compressor odontológico','details':'Modelo de exemplo','price_cents':250000},
+  ]
+  payload={'client_id':client['id'],'name':'Manutenção odontológica','reference':'CT-TESTE','date':'2026-01-01','end_date':'2026-12-31',
+           'amount_cents':1500000,'installment_cents':125000,'billing_notes':'12 parcelas','items':coverage}
+  contract=self.create('contracts',payload)
+  self.assertEqual(self.request('GET','contracts',token=self.tech)[0],403)
+  self.assertEqual(self.request('GET',f"contracts/{contract['id']}",token=self.finance)[1]['items'],coverage)
+  self.assertEqual(self.request('POST','contracts',{**payload,'end_date':'2025-12-31'},self.admin)[0],422)
+  self.assertEqual(self.request('POST','contracts',{**payload,'items':[{**coverage[1],'coverage':'Incluído'}]},self.admin)[0],422)
+  charge=self.create('finance',{'client_id':client['id'],'date':'2026-12-05','type':'Receita','status':'Pendente',
+                                'description':'Cobrança de contrato','category':'contract_service','amount_cents':125000})
+  base={'client_id':client['id'],'date':'2026-12-10','technician':'Técnico de teste','unit':'Unidade móvel 2',
+        'room':'Consultório 1','status':'Concluída'}
+  completed=self.create('orders',{**base,'type':'Corretiva','issue':'Falha observada','services':'Manutenção no compressor','parts_replaced':'Filtro de ar'})
+  self.create('orders',{**base,'status':'Aberta','issue':'Chamado aberto'})
+  self.create('orders',{**base,'client_id':other['id'],'issue':'Outra empresa'})
+  self.create('orders',{**base,'date':'2026-11-30','issue':'Fora do período'})
+  self.create('preventive',{**base,'items':[{'name':'Cadeira','services':'Limpeza e ajustes','parts_replaced':'Nenhuma','requests':'Troca futura'}]})
+  self.create('preventive',{**base,'status':'Planejada','items':[{'name':'Autoclave'}]})
+  path='reports?kind=monthly_service&start=2026-12-01&end=2026-12-31'
+  self.assertEqual(self.request('GET',path,token=self.admin)[0],422)
+  self.assertEqual(self.request('GET',path+f"&client_id={client['id']}",token=self.tech)[0],403)
+  with app.db() as connection:
+   connection.execute("UPDATE users SET permissions=? WHERE username='tech'",
+    (json.dumps({'reports':['read'],'orders':['read'],'clients':['read'],'preventive':['read']}),))
+  status,report=self.request('GET',path+f"&client_id={client['id']}",token=self.tech)
+  self.assertEqual(status,200)
+  self.assertEqual([row['id'] for row in report['orders']],[completed['id']])
+  self.assertEqual(report['orders'][0]['parts_replaced'],'Filtro de ar')
+  self.assertEqual(report['orders'][0]['unit'],'Unidade móvel 2')
+  self.assertEqual(len(report['preventive']),1)
+  self.assertEqual(report['preventive'][0]['items'][0]['services'],'Limpeza e ajustes')
+  self.assertNotIn('requests',report['preventive'][0]['items'][0])
+  self.assertNotIn('finance',report)
+  _,privileged_report=self.request('GET',path+f"&client_id={client['id']}",token=self.admin)
+  self.assertNotIn('finance',privileged_report)
+  self.assertNotIn(str(charge['amount_cents']),json.dumps(privileged_report))
+
  def test_financial_overview_cash_results_and_company_scope(self):
   customer=self.create('clients',{'name':'Consultório A'})
   other=self.create('clients',{'name':'Consultório B'})

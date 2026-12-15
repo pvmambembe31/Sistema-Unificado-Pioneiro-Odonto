@@ -7,6 +7,7 @@ from datetime import date
 # The category defines the cash direction and whether it affects operating results.
 CATEGORIES = {
  'equipment_sale': ('Venda de equipamento', 'Receita', True),
+ 'contract_service': ('Contrato de serviços', 'Receita', True),
  'service': ('Serviços e manutenção', 'Receita', True),
  'other_income': ('Outras receitas', 'Receita', True),
  'resale_purchase': ('Compra para revenda', 'Despesa', False),

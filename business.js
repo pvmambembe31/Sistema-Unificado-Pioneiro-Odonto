@@ -1,7 +1,12 @@
 /* Fluxos de documentos, exclusão e impressão da Pioneiro. */
 const BUSINESS={
+ contracts:{
+  title:'Resumo de contrato',prefix:'CT',
+  fields:[['client_id','Empresa','clients',true],['name','Título do contrato','text',true],['reference','Nº de contrato ou licitação'],['date','Início da vigência','date',true],['end_date','Fim da vigência','date',true],['amount_cents','Valor total do contrato (R$)','money',true],['installment_cents','Parcela prevista (R$)','money'],['billing_notes','Condições de faturamento','textarea']],
+  columns:[['category','Categoria',['Manutenção corretiva','Manutenção preventiva','Atendimento presencial','Peça','Equipamento','Outro']],['name','Serviço, peça ou equipamento','text'],['coverage','Cobertura',['Incluído','À parte']],['details','Frequência, modelo, escopo ou limites','textarea'],['price_cents','Valor unitário à parte (R$)','money']]
+ },
  purchase_orders:{title:'Pedido de compras',prefix:'PC',fields:[['client_id','Cliente','clients',true],['date','Data','date',true],['responsible','Solicitante'],['equipment_name','Equipamento relacionado'],['unit','Unidade'],['room','Consultório / sala'],['supplier','Fornecedor'],['status','Situação',['Solicitado','Aprovado','Recebido','Cancelado']],['notes','Observações','textarea']],columns:[['name','Produto / material','text'],['quantity','Quantidade','number'],['photo','Imagem','photo']]},
- preventive:{title:'Manutenção preventiva',prefix:'MP',fields:[['client_id','Cliente','clients',true],['date','Data da manutenção','date',true],['technician','Técnico responsável','text',true],['unit','Unidade'],['room','Consultório / sala'],['status','Situação',['Planejada','Em andamento','Concluída']],['notes','Observações e recomendações','textarea']],columns:[['name','Equipamento','text'],['issue','Problemas encontrados','textarea'],['requests','Trocas / reparos solicitados','textarea'],['services','Serviços realizados','textarea'],['photo','Foto','photo']]},
+ preventive:{title:'Manutenção preventiva',prefix:'MP',fields:[['client_id','Cliente','clients',true],['date','Data da manutenção','date',true],['technician','Técnico responsável','text',true],['unit','Unidade ou unidade móvel'],['room','Consultório / sala'],['status','Situação',['Planejada','Em andamento','Concluída']],['notes','Observações e recomendações','textarea']],columns:[['name','Equipamento','text'],['issue','Problemas encontrados','textarea'],['requests','Trocas / reparos solicitados','textarea'],['services','Serviços realizados','textarea'],['parts_replaced','Peças efetivamente trocadas','textarea'],['photo','Foto','photo']]},
  withdrawals:{title:'Retirada de peças e equipamentos',prefix:'RP',fields:[['client_id','Cliente','clients',true],['date','Data da retirada','date',true],['technician','Técnico responsável','text',true],['unit','Unidade de origem'],['room','Consultório / sala'],['return_date','Previsão de retorno','date'],['urgency','Prioridade',['Normal','Urgente']],['status','Situação',['Retirado','Devolvido','Cancelado']],['notes','Observações adicionais','textarea']],columns:[['name','Equipamento / peça','text'],['brand','Marca','text'],['serial','Número de série','text'],['quantity','Qtd.','number'],['issue','Problema relatado','textarea'],['accessories','Acessórios retirados','textarea'],['photo','Foto','photo']]},
  sales_inventory:{title:'Inventário de vendas',prefix:'IV',fields:[['date','Data do inventário','date',true],['responsible','Responsável','text',true],['department','Departamento / localização'],['client_id','Cliente relacionado (opcional)','clients'],['notes','Observações','textarea']],columns:[['photo','Foto','photo'],['name','Produto','text'],['brand','Marca','text'],['code','Código','text'],['quantity','Qtd.','number'],['cost_cents','Custo (R$)','money'],['market_cents','Mercado (R$)','money'],['resale_cents','Revenda (R$)','money'],['warranty','Garantia (meses)','number'],['status','Situação','text'],['supplier','Fornecedor','text']]}
 };
@@ -13,23 +18,48 @@ function fieldsHTML(fields,record){return fields.filter(([key,,type])=>type!=='c
  if(type==='clients')input=`<div class="client-picker"><select ${attrs}><option value="">Selecione o cliente</option>${(data.clients||[]).map(c=>`<option value="${c.id}" ${String(c.id)===String(value)?'selected':''}>${esc(c.name)}</option>`).join('')}</select>${can('clients',true)?'<button type="button" id="business-new-client">Cadastrar novo</button>':''}</div>`;
  else if(Array.isArray(type))input=`<select ${attrs}>${type.map(v=>`<option ${v===value?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
  else if(type==='textarea')input=`<textarea ${attrs} data-proofread lang="pt-BR" spellcheck="true">${esc(value)}</textarea>`;
+ else if(type==='money')input=`<input ${attrs} type="number" min="0.01" step="0.01" value="${value===''?'':esc(Number(value)/100)}">`;
  else input=`<input spellcheck="false" autocorrect="off" ${attrs} type="${type}" value="${esc(value)}">`;
  return `<div class="${type==='textarea'?'full':''}"><label for="business-${key}">${title}${required?' *':''}</label>${input}</div>`;}).join('');}
 async function photoData(file){if(!file.type.startsWith('image/'))throw Error('Selecione uma imagem.');if(file.size>12*1024*1024)throw Error('A foto precisa ter até 12 MB.');const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas'),ratio=Math.min(1,200/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();return canvas.toDataURL('image/jpeg',.72);}
+function businessEditorCell(item,index,[key,title,type]){
+ const row=`data-row="${index}" data-field="${key}" aria-label="${title} do item ${index+1}"`;
+ if(Array.isArray(type))return `<select ${row} required><option value="">Selecione</option>${type.map(v=>`<option ${v===item[key]?'selected':''}>${v}</option>`).join('')}</select>`;
+ if(type==='photo')return `<label class="item-photo" aria-label="${title} do item ${index+1}">${item.photo?`<img src="${esc(item.photo)}" alt="Foto do item">`:'Adicionar foto'}<input type="file" accept="image/jpeg,image/png,image/webp" data-item-photo="${index}" hidden></label>${item.photo?`<button type="button" class="text-button" data-remove-photo="${index}">Remover foto</button>`:''}`;
+ if(type==='textarea')return `<textarea data-proofread lang="pt-BR" spellcheck="true" ${row} rows="2">${esc(item[key]||'')}</textarea>`;
+ const numeric=['money','number'].includes(type);
+ const value=type==='money'&&item[key]!=null&&item[key]!==''?Number(item[key])/100:item[key]??'';
+ const range=type==='money'?`step="0.01" min="${key==='price_cents'?'0.01':'0'}"`:type==='number'?`step="1" min="${key==='quantity'?1:0}"`:'';
+ return `<input spellcheck="false" autocorrect="off" ${row} data-money="${type==='money'}" type="${numeric?'number':'text'}" ${range} value="${esc(value)}" ${key==='name'?'required':''}>`;
+}
 function openBusinessForm(kind,existing={}){
  const spec=BUSINESS[kind],r={date:today(),client_id:view==='client'?clientId:'',responsible:user.name,technician:user.name,...existing};
- let items=structuredClone(existing.items?.length?existing.items:[{name:'',quantity:1,cost_cents:0,market_cents:0,resale_cents:0,warranty:0,status:'Disponível'}]);
- dialog((r.id?'Editar: ':'Novo documento: ')+spec.title,`<form id="business-form"><div class="form-grid">${fieldsHTML(spec.fields,r)}</div><div class="items-section"><div class="row"><div><h3>Itens do documento</h3><p class="muted">Inclua os itens e os detalhes que vão aparecer no PDF.</p></div><div class="actions"><button type="button" id="business-add-item">+ Adicionar item</button>${['preventive','withdrawals'].includes(kind)?'<button type="button" id="business-from-inventory">Selecionar do inventário</button>':''}</div></div><div class="table-wrap business-editor"><table><thead><tr>${spec.columns.map(([,title])=>`<th>${title}</th>`).join('')}<th></th></tr></thead><tbody id="business-items"></tbody></table></div></div><p class="error" id="business-error"></p><div class="actions"><button type="submit" name="action" value="save">Salvar documento</button><button type="submit" name="action" value="print" class="primary">Salvar e gerar PDF</button></div></form>`);
+ const contract=kind==='contracts';
+ const blankItem=contract?{name:'',category:'',coverage:'Incluído'}:{name:'',quantity:1,cost_cents:0,market_cents:0,resale_cents:0,warranty:0,status:'Disponível'};
+ let items=structuredClone(existing.items?.length?existing.items:[blankItem]);
+ dialog(contract?(r.id?'Editar contrato':'Novo contrato'):(r.id?'Editar: ':'Novo documento: ')+spec.title,`<form id="business-form"><div class="form-grid">${fieldsHTML(spec.fields,r)}</div><div class="items-section"><div class="row"><div><h3>${contract?'Cobertura e itens à parte':'Itens do documento'}</h3><p class="muted">${contract?'Indique o que o valor total cobre. Para equipamento, informe o tipo e detalhe modelo, quantidade ou condições quando aplicável.':'Inclua os itens e os detalhes que vão aparecer no PDF.'}</p></div><div class="actions"><button type="button" id="business-add-item">+ Adicionar item</button>${['preventive','withdrawals'].includes(kind)?'<button type="button" id="business-from-inventory">Selecionar do inventário</button>':''}</div></div><div class="table-wrap business-editor"><table><thead><tr>${spec.columns.map(([,title])=>`<th>${title}</th>`).join('')}<th></th></tr></thead><tbody id="business-items"></tbody></table></div></div><p class="error" id="business-error"></p><div class="actions"><button type="submit" name="action" value="save">${contract?'Salvar contrato':'Salvar documento'}</button><button type="submit" name="action" value="print" class="primary">Salvar e gerar PDF</button></div></form>`);
  $('#modal').classList.add('business-modal');
- function draft(){const values=Object.fromEntries(new FormData($('#business-form')));delete values.action;return {...r,...values,items:structuredClone(items)};}
+ function draft(){const values=Object.fromEntries(new FormData($('#business-form')));delete values.action;for(const [key,,type] of spec.fields)if(type==='money'&&values[key]!=='')values[key]=Math.round(Number(values[key])*100);return {...r,...values,items:structuredClone(items)};}
  function draw(){
-  $('#business-items').innerHTML=items.map((item,index)=>`<tr>${spec.columns.map(([key,title,type])=>`<td>${type==='photo'?`<label class="item-photo" aria-label="${title} do item ${index+1}">${item.photo?`<img src="${esc(item.photo)}" alt="Foto do item">`:'Adicionar foto'}<input type="file" accept="image/jpeg,image/png,image/webp" data-item-photo="${index}" hidden></label>${item.photo?`<button type="button" class="text-button" data-remove-photo="${index}">Remover foto</button>`:''}`:type==='textarea'?`<textarea data-proofread lang="pt-BR" spellcheck="true" data-row="${index}" data-field="${key}" aria-label="${title} do item ${index+1}" rows="2">${esc(item[key]||'')}</textarea>`:`<input spellcheck="false" autocorrect="off" data-row="${index}" data-field="${key}" data-money="${type==='money'}" type="${['money','number'].includes(type)?'number':'text'}" ${type==='money'?'step="0.01" min="0"':type==='number'?`step="1" min="${key==='quantity'?1:0}"`:''} value="${esc(type==='money'?Number(item[key]||0)/100:item[key]??'')}" aria-label="${title} do item ${index+1}" ${key==='name'?'required':''}>`}</td>`).join('')}<td><button type="button" class="danger-text" data-remove-item="${index}" aria-label="Remover item ${index+1}">Remover</button></td></tr>`).join('');
-  document.querySelectorAll('[data-row][data-field]').forEach(el=>el.oninput=()=>{items[Number(el.dataset.row)][el.dataset.field]=el.dataset.money==='true'?Math.round(Number(el.value)*100):el.type==='number'?(el.value===''?0:Number(el.value)):el.value;});
+  $('#business-items').innerHTML=items.map((item,index)=>`<tr>${spec.columns.map(column=>`<td>${businessEditorCell(item,index,column)}</td>`).join('')}<td><button type="button" class="danger-text" data-remove-item="${index}" aria-label="Remover item ${index+1}">Remover</button></td></tr>`).join('');
+  document.querySelectorAll('[data-row][data-field]').forEach(el=>{
+   const item=items[Number(el.dataset.row)],field=el.dataset.field;
+   function priceAvailability(){
+    const price=el.closest('tr').querySelector('[data-field="price_cents"]');
+    price.disabled=item.coverage!=='À parte';
+    if(price.disabled)price.value=item.price_cents='';
+   }
+   if(field==='coverage')priceAvailability();
+   el.oninput=()=>{
+    item[field]=el.dataset.money==='true'?(el.value===''&&field==='price_cents'?'':Math.round(Number(el.value)*100)):el.type==='number'?Number(el.value):el.value;
+    if(field==='coverage')priceAvailability();
+   };
+  });
   document.querySelectorAll('[data-remove-item]').forEach(b=>b.onclick=()=>{items.splice(Number(b.dataset.removeItem),1);draw();});
   document.querySelectorAll('[data-item-photo]').forEach(el=>el.onchange=guard(async()=>{if(el.files[0]){items[Number(el.dataset.itemPhoto)].photo=await photoData(el.files[0]);draw();}}));
   document.querySelectorAll('[data-remove-photo]').forEach(b=>b.onclick=()=>{delete items[Number(b.dataset.removePhoto)].photo;draw();});
  }
- draw();$('#business-add-item').onclick=()=>{if(items.length>=100){toast('Use até 100 itens por documento.');return;}items.push({name:'',quantity:1,cost_cents:0,market_cents:0,resale_cents:0,warranty:0,status:'Disponível'});draw();};
+ draw();$('#business-add-item').onclick=()=>{const limit=contract?50:100;if(items.length>=limit){toast('Use até '+limit+' itens por documento.');return;}items.push({...blankItem});draw();};
  if($('#business-new-client'))$('#business-new-client').onclick=()=>{const pending=draft();$('#modal').close();form('clients',{}, {onSaved:saved=>openBusinessForm(kind,{...pending,client_id:saved.id})});};
  if($('#business-from-inventory'))$('#business-from-inventory').onclick=()=>{
   const cid=Number($('#business-client_id')?.value),equipment=(data.equipment||[]).filter(e=>e.client_id===cid);if(!cid){toast('Selecione o cliente primeiro.');return;}if(!equipment.length){toast('Esse cliente ainda não tem equipamentos cadastrados. Você pode preencher o item manualmente.');return;}
@@ -66,10 +96,22 @@ function openBusinessForm(kind,existing={}){
 function documentMeta(client,r){return [['Cliente',client?.name||'—','wide'],['CPF / CNPJ',client?.document],['Endereço',client?.address,'full'],['Unidade',r.unit],['Consultório / sala',r.room],['Responsável',r.technician||r.responsible]];}
 async function showBusinessDocument(kind,r){
  const spec=BUSINESS[kind],client=data.clients?.find(x=>x.id===Number(r.client_id)),base={title:spec.title,number:businessNumber(kind,r),date:humanDate(r.date),meta:documentMeta(client,r),blocks:[]};
+ if(kind==='contracts'){
+  base.meta.push(['Contrato',r.name,'wide'],['Referência',r.reference],['Vigência',humanDate(r.date)+' a '+humanDate(r.end_date),'wide']);
+  base.blocks.push({type:'total',label:'Valor total contratado',value:money(r.amount_cents)});
+  if(r.installment_cents)base.blocks.push({type:'total',label:'Parcela prevista',value:money(r.installment_cents)});
+  for(const coverage of ['Incluído','À parte']){
+   const rows=r.items.filter(item=>item.coverage===coverage).map(item=>[item.category,item.name,item.details||'—',item.price_cents?money(item.price_cents):'—']);
+   if(rows.length)base.blocks.push({type:'table',title:coverage==='Incluído'?'Itens incluídos no contrato':'Itens cobrados à parte',columns:['Categoria','Serviço / item','Escopo e condições','Valor adicional unitário'],widths:[20,25,38,17],rows});
+  }
+  if(r.billing_notes)base.blocks.push({type:'text',title:'Condições de faturamento',text:r.billing_notes});
+  return PioneiroDocuments.open({...base,signatures:[],footer:'Resumo cadastral do contrato'});
+ }
  if(kind==='purchase_orders'){
   base.meta.push(['Equipamento',r.equipment_name,'wide'],['Fornecedor',r.supplier]);base.blocks.push({type:'table',title:'Produtos e materiais solicitados',columns:['Item','Produto / material','Quantidade','Imagem'],widths:[7,61,14,18],rows:r.items.map((x,i)=>[i+1,x.name,x.quantity,x.photo?{photo:x.photo}:'—'])});
  }else if(kind==='preventive'){
-  base.meta.push(['Dia da semana',new Date(r.date+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'long'})],['Situação',r.status]);base.blocks.push({type:'table',title:'Verificação técnica dos equipamentos',columns:['Equipamento','Problemas encontrados','Trocas / reparos solicitados','Serviços realizados','Foto'],widths:[20,21,22,25,12],rows:r.items.map(x=>[[x.name,x.brand,x.serial&&'Série: '+x.serial].filter(Boolean).join('\n'),x.issue||'Não informado',x.requests||'—',x.services||'—',x.photo?{photo:x.photo}:'-'])});
+  const hasChanges=r.items.some(item=>item.parts_replaced);
+  base.meta.push(['Dia da semana',new Date(r.date+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'long'})],['Situação',r.status]);base.blocks.push({type:'table',title:'Verificação técnica dos equipamentos',columns:['Equipamento','Problemas encontrados','Trocas / reparos solicitados','Serviços realizados',...(hasChanges?['Peças trocadas']:[]),'Foto'],widths:hasChanges?[17,16,17,23,15,12]:[20,21,22,25,12],rows:r.items.map(x=>[[x.name,x.brand,x.serial&&'Série: '+x.serial].filter(Boolean).join('\n'),x.issue||'Não informado',x.requests||'—',x.services||'—',...(hasChanges?[x.parts_replaced||'—']:[]),x.photo?{photo:x.photo}:'-'])});
  }else if(kind==='withdrawals'){
   base.meta.push(['Previsão de retorno',humanDate(r.return_date)],['Prioridade',r.urgency],['Situação',r.status]);base.blocks.push({type:'table',title:'Itens retirados e condição registrada',columns:['Equipamento / peça','Marca / série','Qtd.','Problema relatado','Acessórios','Foto'],widths:[21,16,7,23,21,12],rows:r.items.map(x=>[x.name,[x.brand,x.serial].filter(Boolean).join('\n'),x.quantity||1,x.issue||'—',x.accessories||'—',x.photo?{photo:x.photo}:'-'])});base.footer='Retirada para avaliação ou manutenção. Acompanhe a previsão de retorno.';
  }else{
@@ -97,6 +139,7 @@ async function printServiceOrder(order){
   {type:'text',title:'Problema relatado',text:order.issue},
   {type:'text',title:'Condição do equipamento ao receber',text:order.condition},
   {type:'text',title:'Serviços executados',text:order.services},
+  ...(order.parts_replaced?[{type:'text',title:'Peças efetivamente trocadas',text:order.parts_replaced}]:[]),
   {type:'text',title:'Observações e recomendações',text:order.notes}
  ];
  if(photos.length)blocks.push({type:'photos',items:photos});

@@ -2,6 +2,7 @@
 
 const financeCategories = {
  equipment_sale:['Venda de equipamento','Receita'],
+ contract_service:['Contrato de serviços','Receita'],
  service:['Serviços e manutenção','Receita'],
  other_income:['Outras receitas','Receita'],
  resale_purchase:['Compra para revenda','Despesa'],

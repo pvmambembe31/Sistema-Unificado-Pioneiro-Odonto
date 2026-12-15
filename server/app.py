@@ -38,7 +38,7 @@ ORDER_STATUSES = ('Aberta','Em andamento','Aguardando peça','Concluída','Cance
 FIELDS = {
  'clients': {'name','document','contact','phone','email','address','contract','notes'},
  'equipment': {'client_id','unit','room','name','brand','model','serial','asset_tag','status','notes'},
- 'orders': {'client_id','equipment_id','equipment_name','brand','model','serial','unit','room','technician','date','type','issue','condition','services','notes','status'},
+ 'orders': {'client_id','equipment_id','equipment_name','brand','model','serial','unit','room','technician','date','type','issue','condition','services','parts_replaced','notes','status'},
  'stock': {'name','sku','unit','minimum'},
  'movements': {'stock_id','quantity','reason','order_id'},
  'finance': {'client_id','description','date','amount_cents','type','status','category',
@@ -46,6 +46,9 @@ FIELDS = {
  'employees': {'name','email','phone','job','active'},
 }
 for _kind in FORM_KINDS:FIELDS[_kind]={'client_id','date','responsible','technician','unit','room','department','supplier','equipment_name','return_date','urgency','notes','status','items'}
+FIELDS['contracts']={'client_id','name','reference','date','end_date','amount_cents','installment_cents','billing_notes','items'}
+CONTRACT_CATEGORIES=('Manutenção corretiva','Manutenção preventiva','Atendimento presencial','Peça','Equipamento','Outro')
+CONTRACT_COVERAGE=('Incluído','À parte')
 
 class APIError(Exception):
  def __init__(self, status, message): self.status, self.message = status, message
@@ -136,8 +139,36 @@ def financial_period(c, start, end, scope=''):
  today = dt.datetime.now(local_tz).date().isoformat()
  return ledger_summary(entries, start, end, today)
 
+def monthly_service_report(c,u,client_id,start,end):
+ client=get_record(c,client_id,'clients')
+ equipment={}
+ if permitted(u,'equipment'):
+  equipment={row['id']:json.loads(row['data']) for row in c.execute(
+   "SELECT id,data FROM records WHERE kind='equipment' AND deleted_at IS NULL"
+  ) if json.loads(row['data']).get('client_id')==client_id}
+ activity={'orders':[],'preventive':[]}
+ for row in c.execute("SELECT * FROM records WHERE kind IN ('orders','preventive') AND deleted_at IS NULL"):
+  entry=record(row)
+  if entry.get('client_id')!=client_id or entry.get('status')!='Concluída':continue
+  day=dt.date.fromisoformat(entry['date']).isoformat()
+  if not start<=day<=end:continue
+  common={key:entry.get(key,'') for key in ('id','unit','room','technician','type')}
+  common['date']=day
+  if row['kind']=='orders':
+   snapshot={'equipment_name':'name','brand':'brand','model':'model','serial':'serial','unit':'unit','room':'room'}
+   fallback=equipment.get(entry.get('equipment_id'),{})
+   common.update({key:entry.get(key) or fallback.get(source,'') for key,source in snapshot.items()})
+   common.update({key:entry[key] for key in ('order_number','order_series','order_company_id','services','parts_replaced') if key in entry})
+  else:
+   common['items']=[{key:item.get(key,'') for key in ('name','brand','model','serial','services','parts_replaced')}
+                    for item in entry['items']]
+  activity[row['kind']].append(common)
+ return {'kind':'monthly_service','start':start,'end':end,'client_id':client_id,
+         'clients':[{'id':client_id,'name':client['name'],'document':client.get('document','')}],**activity}
+
 def validate(c,kind,body):
  if kind in FORM_KINDS:return validate_form(c,kind,body)
+ if kind=='contracts':return validate_contract(c,body)
  if set(body)-FIELDS[kind]: raise APIError(422,'Campos não reconhecidos.')
  d={k:(v.strip() if isinstance(v,str) else v) for k,v in body.items()}
  if any(isinstance(v,(dict,list,bool)) or v is None or len(str(v))>10000 for v in d.values()): raise APIError(422,'Valor inválido.')
@@ -164,6 +195,45 @@ def validate(c,kind,body):
   if abs(d[key])>1000000000 or (kind=='stock' and d[key]<0) or (kind=='movements' and d[key]==0): raise APIError(422,'Quantidade inválida.')
  return d
 
+def validate_contract(c,body):
+ if set(body)-FIELDS['contracts']:raise APIError(422,'Campos não reconhecidos no contrato.')
+ items=body.get('items')
+ if not isinstance(items,list) or not 1<=len(items)<=50:raise APIError(422,'Inclua de 1 a 50 itens de cobertura.')
+ d={key:value.strip() if isinstance(value,str) else value for key,value in body.items() if key!='items'}
+ for key in ('name','reference','billing_notes'):
+  value=d.get(key,'')
+  if not isinstance(value,str) or len(value)>(2500 if key=='billing_notes' else 250):
+   raise APIError(422,'Confira o título, a referência e as condições de faturamento.')
+ if not d.get('name'):raise APIError(422,'Informe o título do contrato.')
+ d['client_id']=get_record(c,int(d.get('client_id','')),'clients')['id']
+ for key in ('date','end_date'):
+  try:d[key]=dt.date.fromisoformat(d.get(key,'')).isoformat()
+  except (ValueError,TypeError):raise APIError(422,'Informe as datas inicial e final da vigência.')
+ if d['end_date']<d['date']:raise APIError(422,'A vigência final não pode anteceder a inicial.')
+ def cents(raw):
+  value=str(raw)
+  if not value.isascii() or not value.isdecimal() or len(value)>12 or int(value)==0:
+   raise APIError(422,'Informe um valor monetário maior que zero.')
+  return int(value)
+ d['amount_cents']=cents(d.get('amount_cents',''))
+ if d.get('installment_cents','')!='':d['installment_cents']=cents(d['installment_cents'])
+ d['items']=[]
+ for raw in items:
+  if not isinstance(raw,dict) or set(raw)-{'name','category','coverage','details','price_cents'}:
+   raise APIError(422,'Item de cobertura inválido.')
+  item={k:v.strip() if isinstance(v,str) else v for k,v in raw.items()}
+  if not isinstance(item.get('name'),str) or not item['name'] or len(item['name'])>250:
+   raise APIError(422,'Identifique o serviço, peça ou equipamento de cada item.')
+  if item.get('category') not in CONTRACT_CATEGORIES or item.get('coverage') not in CONTRACT_COVERAGE:
+   raise APIError(422,'Selecione a categoria e a cobertura de cada item.')
+  if not isinstance(item.get('details',''),str) or len(item.get('details',''))>2500:
+   raise APIError(422,'Os detalhes de cada item aceitam até 2.500 caracteres.')
+  if item.get('price_cents','')!='':
+   if item['coverage']!='À parte':raise APIError(422,'Preencha um valor adicional apenas para itens cobrados à parte.')
+   item['price_cents']=cents(item['price_cents'])
+  d['items'].append(item)
+ return d
+
 def validate_form(c,kind,body):
  if set(body)-FIELDS[kind]:raise APIError(422,'Campos não reconhecidos no documento.')
  d={k:(v.strip() if isinstance(v,str) else v) for k,v in body.items() if k!='items'}
@@ -180,7 +250,7 @@ def validate_form(c,kind,body):
   get_record(c,d['client_id'],'clients')
  raw_items=body.get('items')
  if not isinstance(raw_items,list) or not 1<=len(raw_items)<=100:raise APIError(422,'Inclua de 1 a 100 itens no documento.')
- allowed={'name','brand','model','serial','quantity','issue','accessories','requests','services','code','cost_cents','market_cents','resale_cents','warranty','status','supplier','photo'}
+ allowed={'name','brand','model','serial','quantity','issue','accessories','requests','services','parts_replaced','code','cost_cents','market_cents','resale_cents','warranty','status','supplier','photo'}
  items=[]
  for raw_item in raw_items:
   if not isinstance(raw_item,dict) or set(raw_item)-allowed:raise APIError(422,'Item inválido.')
@@ -199,7 +269,8 @@ def validate_form(c,kind,body):
  return d
 
 def deletion_plan(c,u,kind,rid):
- module='stock' if kind=='movements' else kind;require(u,module,True)
+ module={'movements':'stock','contracts':'finance'}.get(kind,kind);require(u,module,True)
+ if kind=='contracts':require(u,'clients')
  if kind=='sales_inventory':require(u,'finance',True)
  if kind=='documents':
   root=c.execute('SELECT * FROM documents WHERE id=? AND deleted_at IS NULL',(rid,)).fetchone()
@@ -749,13 +820,18 @@ def app(environ,start_response):
     require(u,'reports')
     query=parse_qs(environ.get('QUERY_STRING',''));start=query.get('start',[''])[0];end=query.get('end',[''])[0]
     kind=query.get('kind',['orders'])[0]
-    if kind not in ('orders','finance','equipment','stock','full'):raise APIError(422,'Tipo de relatório inválido.')
-    if kind!='full':require(u,kind)
-    try: dt.date.fromisoformat(start);dt.date.fromisoformat(end)
+    if kind not in ('orders','finance','equipment','stock','full','monthly_service'):raise APIError(422,'Tipo de relatório inválido.')
+    if kind=='monthly_service':
+     for module in ('clients','orders','preventive'):require(u,module)
+    elif kind!='full':require(u,kind)
+    try: start=dt.date.fromisoformat(start).isoformat();end=dt.date.fromisoformat(end).isoformat()
     except ValueError: raise APIError(422,'Informe um período válido.')
     if start>end: raise APIError(422,'Período inválido.')
     client_id=query.get('client_id',[''])[0];technician=query.get('technician',[''])[0];status_filter=query.get('status',[''])[0]
     if client_id:client_id=int(client_id);get_record(c,client_id,'clients')
+    if kind=='monthly_service':
+     if not client_id:raise APIError(422,'Selecione a empresa para o relatório de serviços.')
+     return send(200,monthly_service_report(c,u,client_id,start,end))
     def selected(d):return (not client_id or d.get('client_id')==client_id)
     orders=[record(r) for r in c.execute("SELECT * FROM records WHERE kind='orders' AND deleted_at IS NULL") if start<=json.loads(r['data'])['date']<=end and selected(json.loads(r['data'])) and (not technician or json.loads(r['data']).get('technician','')==technician) and (not status_filter or json.loads(r['data']).get('status')==status_filter)] if permitted(u,'orders') else []
     result={'kind':kind,'start':start,'end':end,'generated_at':now(),'client_id':client_id or None,'technician':technician,'status':status_filter,'orders':orders,'total':len(orders),'completed':sum(o['status']=='Concluída' for o in orders)}
@@ -806,9 +882,9 @@ def app(environ,start_response):
     return send(200,contents,r['mime'],[('Content-Disposition','attachment; filename="documento'+Path(r['path']).suffix+'"')])
    parts=path.strip('/').split('/');kind=parts[1] if len(parts)>1 else ''
    if kind not in FIELDS or len(parts)>3: raise APIError(404,'Rota não encontrada.')
-   require(u,'stock' if kind=='movements' else kind,method in ('POST','PUT','DELETE'))
+   require(u,{'movements':'stock','contracts':'finance'}.get(kind,kind),method in ('POST','PUT','DELETE'))
    if kind=='sales_inventory':require(u,'finance',method in ('POST','PUT','DELETE'))
-   if kind in ('equipment','orders','purchase_orders','preventive','withdrawals'): require(u,'clients')
+   if kind in ('equipment','orders','purchase_orders','preventive','withdrawals','contracts'): require(u,'clients')
    rid=int(parts[2]) if len(parts)==3 else None
    if method=='GET':
     if rid: return send(200,get_record(c,rid,kind))

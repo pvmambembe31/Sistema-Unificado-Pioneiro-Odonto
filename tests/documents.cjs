@@ -17,6 +17,22 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   await page.evaluate(()=>refresh());
   async function pdf(name,expectedPages=1){await page.locator('#document-preview-frame').waitFor();await page.waitForFunction(()=>PioneiroDocuments.latestHTML);const html=await page.evaluate(()=>PioneiroDocuments.latestHTML),printPage=await browser.newPage();await printPage.setContent(html,{waitUntil:'networkidle'});const renderedText=await printPage.locator('body').innerText();const file=path.join(out,name+'.pdf');await printPage.pdf({path:file,preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false});const info=cp.execFileSync('pdfinfo',[file],{encoding:'utf8',windowsHide:true});const count=Number(info.match(/Pages:\s+(\d+)/)[1]);assert.match(info,/Page size:.*\(A4\)/);if(expectedPages!==null)assert.equal(count,expectedPages,name+' deve caber em uma folha A4');await printPage.screenshot({path:path.join(out,name+'.png'),fullPage:true});await printPage.close();await page.locator('#document-close').click();console.log(name+': '+count+' página(s) A4');return {file,count,text:renderedText};}
   await page.evaluate(id=>showOS(id),order.id);await pdf('01-ordem-de-servico');
+  await api('preventive',{client_id:client.id,date:'2026-12-12',unit:'Unidade móvel 02',room:'Consultório 04',technician:'Técnico de teste',status:'Concluída',
+   items:[{name:'Autoclave de teste',requests:'Troca futura de válvula',parts_replaced:'Anel de vedação',services:'Limpeza e teste de pressão.'}]});
+  await page.locator('nav [data-nav="reports"]').click();
+  await page.locator('#kind').selectOption('monthly_service');
+  await page.locator('#report-client').selectOption(String(client.id));
+  await page.locator('#start').fill('2026-12-01');
+  await page.locator('#end').fill('2026-12-31');
+  await page.locator('#report-form button[type=submit]').click();
+  await page.getByRole('heading',{name:/Manutenções preventivas.*Unidade móvel 02/}).waitFor();
+  await page.locator('#print').click();
+  const monthly=await pdf('10-relatorio-mensal-servicos');
+  for(const fact of ['Unidade móvel 02','Consultório 04','Anel de vedação','Limpeza e teste de pressão','Unidade Rio','Sala 01','Verificação dos componentes']){
+   assert.ok(monthly.text.includes(fact),fact+' no relatório mensal');
+  }
+  assert.doesNotMatch(monthly.text,/Troca futura de válvula|Receitas registradas/);
+  await page.evaluate(id=>showOS(id),order.id);
   // Toque real emulado no Chrome e exportação pelo próprio botão disponível no celular.
   await page.setViewportSize({width:390,height:844});
   const cdp=await page.context().newCDPSession(page);
@@ -187,7 +203,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=r
   // Formulário no celular: os itens rolam dentro da tabela, sem alargar a tela.
   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>openBusinessForm('withdrawals'));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:path.join(out,'07-retirada-celular.png'),fullPage:true});await page.locator('#close-modal').click();await page.setViewportSize({width:1440,height:1050});
   // Excluir e restaurar um cadastro pelo mesmo fluxo do usuário.
-  const disposable=await api('clients',{name:'Cadastro para testar exclusão'});await page.locator('nav [data-nav="clients"]').click();await page.evaluate(()=>refresh());await page.locator(`[data-delete-kind="clients"][data-delete-id="${disposable.id}"]`).click();await page.locator('#confirm-delete').click();await page.locator('#modal').waitFor({state:'hidden'});assert.equal(await page.locator(`[data-client="${disposable.id}"]`).count(),0);await page.locator('nav [data-nav="trash"]').click();await page.getByRole('cell',{name:'Cadastro para testar exclusão',exact:true}).waitFor();await page.locator('[data-restore]').click();await page.getByText('Cadastro restaurado.',{exact:true}).waitFor();
+  const disposable=await api('clients',{name:'Cadastro para testar exclusão'});await page.locator('nav [data-nav="clients"]').click();await page.evaluate(()=>refresh());await page.locator(`[data-delete-kind="clients"][data-delete-id="${disposable.id}"]`).click();await page.locator('#confirm-delete').click();await page.locator('#modal').waitFor({state:'hidden'});await page.locator(`[data-client="${disposable.id}"]`).waitFor({state:"detached"});await page.locator('nav [data-nav="trash"]').click();await page.getByRole('cell',{name:'Cadastro para testar exclusão',exact:true}).waitFor();await page.locator('[data-restore]').click();await page.getByText('Cadastro restaurado.',{exact:true}).waitFor();
   const trashOne=await api('clients',{name:'Apagar definitivamente'});
   const trashTwo=await api('clients',{name:'Esvaziar lixeira - teste'});
   for(const item of [trashOne,trashTwo]){

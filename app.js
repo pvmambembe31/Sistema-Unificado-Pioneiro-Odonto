@@ -9,6 +9,7 @@ const money=v=>(Number(v||0)/100).toLocaleString('pt-BR',{style:'currency',curre
 const isTI=()=>user?.role==='ti';
 function can(m,w=false){
  if(!user)return false;
+ if(m==='contracts')return can('clients')&&can('finance',w);
  if(isTI())return true;
  if(m==='system'||(m==='employees'&&w))return false;
  if(m==='users')m='access_control';
@@ -39,6 +40,7 @@ function login(){
 }
 async function refresh(){
  const modules=Object.keys(labels).filter(m=>!['dashboard','reports','users','trash','system'].includes(m)&&can(m));
+ if(can('contracts'))modules.push('contracts');
  const results=await Promise.all(modules.map(async m=>[m,await api(m).catch(e=>{if(BUSINESS[m]&&e.status===404)return [];throw e;})]));data=Object.fromEntries(results);if(view==='client'&&clientId&&can('documents'))data.documents=await api('documents?client_id='+clientId);lastSync=new Date().toLocaleTimeString('pt-BR');render();
 }
 function table(columns,rows){return `<div class="table-wrap"><table><thead><tr>${columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${columns.length}" class="empty">Nenhum registro encontrado.</td></tr>`}</tbody></table></div>`;}
@@ -88,24 +90,28 @@ async function openClient(id,tab='summary'){clientId=Number(id);clientTab=tab;vi
 async function loadDocs(){data.documents=can('documents')?await api('documents?client_id='+clientId):[];}
 function clientPage(){
  const c=data.clients.find(c=>c.id===clientId);if(!c)return '<p>Cliente não encontrado.</p>';
- const tabs={summary:'Cadastro',equipment:'Equipamentos',orders:'Ordens de serviço',preventive:'Preventivas',withdrawals:'Retiradas',purchase_orders:'Compras',documents:'Documentos',finance:'Financeiro'};
+ const tabs={summary:'Cadastro',equipment:'Equipamentos',orders:'Ordens de serviço',preventive:'Preventivas',withdrawals:'Retiradas',purchase_orders:'Compras',documents:'Documentos',contracts:'Contratos',finance:'Financeiro'};
  const visible=Object.entries(tabs).filter(([k])=>k==='summary'||can(k));
  let content='';
  if(clientTab==='summary')content=`<div class="grid">${[['Documento',c.document],['Contato',c.contact],['Telefone',c.phone],['E-mail',c.email],['Endereço',c.address],['Contrato / licitação',c.contract]].map(([a,b])=>`<div><p class="muted">${a}</p><strong>${esc(b||'—')}</strong></div>`).join('')}</div><p>${esc(c.notes)}</p>${editBtn('clients',c)}`;
  else if(clientTab==='documents')content=`<p class="muted">Envie fotos de notas fiscais, PDFs e registros técnicos. Notas fiscais exigem acesso ao financeiro.</p>${can('documents',true)?`<form id="upload-form"><label for="category">Tipo de documento</label><select id="category"><option value="technical">Registro técnico</option>${can('finance',true)?'<option value="fiscal">Nota fiscal / financeiro</option>':''}</select><label for="upload-file">Arquivo (até 15 MB)</label><input id="upload-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required><div class="actions"><button class="primary">Guardar documento</button></div></form>`:''}${table(['Arquivo','Categoria','Enviado em',''],(data.documents||[]).map(d=>[esc(d.name),d.category==='fiscal'?'Fiscal':'Técnico',esc(d.created.slice(0,10)),`<button data-download="${d.id}">Baixar</button> ${deleteButton('documents',d)}`]))}`;
  else if(clientTab==='finance')content=financePage();
+ else if(clientTab==='contracts')content=contractPage(c);
  else {
   const rows=(data[clientTab]||[]).filter(r=>r.client_id===clientId);
   const add=can(clientTab,true)?`<div class="actions"><button class="primary" data-new="${clientTab}">+ Adicionar</button></div>`:'';
   content=clientTab==='orders'?add+orderStatusTabs(clientId)+list('orders',ordersForTab(clientId,rows)):add+list(clientTab,rows);
  }
- return `<button class="no-print" data-nav="clients">← Todos os clientes</button><h1>${esc(c.name)}</h1><p class="muted">${esc(c.contract||'Cadastro e histórico de atendimento')}</p><div class="tabs">${visible.map(([k,v])=>`<button data-tab="${k}" class="${clientTab===k?'active':''}">${v}</button>`).join('')}</div><section class="card">${content}</section>`;
+ return `<button class="no-print" data-nav="clients">← Todos os clientes</button><h1>${esc(c.name)}</h1><p class="muted">${esc(c.contract||'Cadastro e histórico de atendimento')}</p><div class="tabs">${visible.map(([k,v])=>`<button data-tab="${k}" class="${clientTab===k?'active':''}">${v}</button>`).join('')}</div>${['orders','preventive'].includes(clientTab)&&monthlyReportAllowed()?'<div class="actions"><button id="client-monthly-report">Relatório de serviços para enviar com a nota</button></div>':''}<section class="card">${content}</section>`;
 }
-const reportKinds={orders:'Ordens de serviço',finance:'Financeiro',equipment:'Inventário dos clientes',stock:'Posição de estoque',full:'Relatório gerencial completo'};
+const reportKinds={orders:'Ordens de serviço',monthly_service:'Relatório mensal de serviços',finance:'Financeiro',equipment:'Inventário dos clientes',stock:'Posição de estoque',full:'Relatório gerencial completo'};
 let reportDraft={kind:'orders',start:today(),end:today(),client_id:'',technician:'',status:''};
 function reportRows(kind,r){
  const names=new Map((r.clients||data.clients||[]).map(c=>[c.id,c.name]));
- if(kind==='orders')return {columns:['OS','Data','Cliente','Técnico','Tipo','Situação','Defeito relatado','Serviços executados'],rows:(r.orders||[]).map(o=>[num(o),humanDate(o.date),names.get(o.client_id)||'—',o.technician||'—',o.type||'—',o.status,o.issue,o.services||'—'])};
+ if(kind==='orders')return {columns:['OS / data','Cliente / local','Equipamento','Técnico / situação','Defeito relatado','Serviços executados','Peças trocadas'],rows:(r.orders||[]).map(o=>[
+  [num(o),humanDate(o.date),o.type].filter(Boolean).join('\n'),[names.get(o.client_id)||'—',serviceLocation(o)].join('\n'),
+  serviceEquipment(o.equipment_name,o),[o.technician,o.status].filter(Boolean).join('\n'),o.issue,o.services||'—',o.parts_replaced||'—'
+ ])};
  if(kind==='finance')return {columns:['Operação','Pagamento','Empresa','Descrição','Categoria','Valor','Custo venda','Situação'],rows:(r.finance||[]).map(o=>[
   humanDate(o.date),o.payment_date?humanDate(o.payment_date):'—',names.get(o.client_id)||financeClientName(o.client_id),
   [o.description,o.equipment,o.counterparty,o.reference].filter(Boolean).join(' · '),o.category_label||o.type,
@@ -114,22 +120,44 @@ function reportRows(kind,r){
  if(kind==='equipment')return {columns:['Cliente','Unidade','Sala','Equipamento','Marca','Modelo','Número de série','Patrimônio','Situação'],rows:(r.equipment||[]).map(o=>[names.get(o.client_id)||'—',o.unit,o.room,o.name,o.brand,o.model||'—',o.serial,o.asset_tag||'—',o.status||'—'])};
  return {columns:['Material','Código','Saldo','Unidade','Estoque mínimo','Reposição'],rows:(r.stock||[]).map(o=>[o.name,o.sku,o.quantity,o.unit||'un.',o.minimum,o.quantity<=o.minimum?'Repor':'Regular'])};
 }
+function bindReportKind(){
+ const kind=$('#kind'),client=$('#report-client');
+ function update(resetPeriod=false){
+  const monthly=kind.value==='monthly_service';
+  client.required=monthly;
+  client.options[0].textContent=monthly?'Selecione a empresa':'Todos os clientes';
+  for(const id of ['#report-technician','#report-status']){
+   $(id).disabled=monthly;
+   $(id).closest('div').hidden=monthly;
+  }
+  for(const shortcut of ['day','week'])$('[data-period="'+shortcut+'"]').hidden=monthly;
+  if(monthly&&resetPeriod){
+   const period=financeMonth(true);
+   $('#start').value=period.start;
+   $('#end').value=period.end;
+  }
+ }
+ kind.onchange=()=>update(true);
+ update();
+}
 function reportSection(kind,r){const v=reportRows(kind,r);return `<section class="report-section"><h3>${reportKinds[kind]}</h3>${kind==='finance'&&r.finance_totals?financeIncomplete(r.finance_totals)+table(['Indicador','Valor'],financeResultRows(r.finance_totals).map(([label,value])=>[label,money(value)])):''}${table(v.columns,v.rows.map(row=>row.map(esc)))}</section>`;}
 function reportsPage(){
- const available=Object.keys(reportKinds).filter(k=>k==='full'||can(k));if(!available.includes(reportDraft.kind))reportDraft.kind=available[0];
+ const available=Object.keys(reportKinds).filter(k=>k==='monthly_service'?monthlyReportAllowed():k==='full'||can(k));if(!available.includes(reportDraft.kind))reportDraft.kind=available[0];
  const technicians=[...new Set((data.orders||[]).map(o=>o.technician).filter(Boolean))].sort();
  const summary=report?`<div class="report-result-heading"><div><span class="eyebrow">Documento gerado</span><h2>${reportKinds[report.kind||reportDraft.kind]}</h2><p class="muted">${humanDate(report.start)} a ${humanDate(report.end)} · ${esc(report.client_id?recordName('clients',report.client_id):'Todos os clientes')}</p></div><div class="actions no-print"><button id="export-csv">${icon('download')} Exportar Excel (CSV)</button><button class="primary" id="print">${icon('reports')} Gerar PDF / imprimir</button></div></div>`:'';
  const kind=report?.kind||reportDraft.kind;
- const metrics=!report?[]:kind==='equipment'?[['Equipamentos',(report.equipment||[]).length],['Unidades',new Set((report.equipment||[]).map(x=>x.unit)).size],['Salas',new Set((report.equipment||[]).map(x=>x.client_id+':'+x.unit+':'+x.room)).size]]:kind==='stock'?[['Itens cadastrados',(report.stock||[]).length],['Itens para reposição',(report.stock||[]).filter(x=>x.quantity<=x.minimum).length],['Saldo em unidades',(report.stock||[]).reduce((a,x)=>a+x.quantity,0)]]:kind==='finance'?[['Recebido',money(report.received_cents)],['Despesas pagas',money(report.paid_cents)],['Saldo do período',money((report.received_cents||0)-(report.paid_cents||0))],['Lançamentos',(report.finance||[]).length]]:[['Atendimentos',report.total],['OS concluídas',report.completed],...(report.finance?[['Recebido',money(report.received_cents)],['Despesas pagas',money(report.paid_cents)]]:[])];
- return `<div class="report-intro no-print"><div><span class="eyebrow">Informação para decidir</span><h2>O relatório certo para cada momento.</h2><p>Selecione os dados, escolha o período e gere um documento com a identidade da Pioneiro.</p></div><div class="report-frequency"><span>Diário</span><span>Semanal</span><span>Mensal</span></div></div><section class="card no-print report-builder"><form id="report-form"><div class="form-grid report-filter-grid"><div><label for="kind">Tipo de relatório</label><select id="kind" name="kind">${available.map(k=>`<option value="${k}" ${k===reportDraft.kind?'selected':''}>${reportKinds[k]}</option>`).join('')}</select></div><div><label for="report-client">Cliente</label><select id="report-client" name="client_id"><option value="">Todos os clientes</option>${(data.clients||[]).map(c=>`<option value="${c.id}" ${String(c.id)===String(reportDraft.client_id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div><div><label for="start">Data inicial</label><input id="start" name="start" type="date" required value="${reportDraft.start}"></div><div><label for="end">Data final</label><input id="end" name="end" type="date" required value="${reportDraft.end}"></div><div><label for="report-technician">Técnico (ordens de serviço)</label><select id="report-technician" name="technician"><option value="">Todos os técnicos</option>${technicians.map(t=>`<option ${t===reportDraft.technician?'selected':''}>${esc(t)}</option>`).join('')}</select></div><div><label for="report-status">Situação da OS</label><select id="report-status" name="status"><option value="">Todas as situações</option>${['Aberta','Em andamento','Aguardando peça','Concluída','Cancelada'].map(v=>`<option ${v===reportDraft.status?'selected':''}>${v}</option>`).join('')}</select></div></div><div class="report-builder-bottom"><div class="period-buttons"><span>Período rápido</span><div class="actions"><button type="button" data-period="day">Hoje</button><button type="button" data-period="week">Esta semana</button><button type="button" data-period="month">Este mês</button><button type="button" data-period="previous-month">Mês anterior</button></div></div><button class="primary report-generate" type="submit">${icon('reports')} Gerar relatório</button></div><p class="muted report-disclaimer">Serviços e lançamentos financeiros seguem o período selecionado. Inventário e estoque mostram a posição atual. Valores financeiros respeitam as permissões do seu acesso.</p></form></section>${report?`<article class="card report-document"><div class="print-only report-letterhead"><img src="logo-oficial.jpg" alt="Pioneiro Médico & Odonto"><div><strong>Pioneiro Médico & Odonto</strong><span>Relatório de gestão</span></div></div>${summary}<div class="report-metrics">${metrics.map(([a,b])=>`<div><span>${a}</span><strong>${b??0}</strong></div>`).join('')}</div>${(kind==='orders'||kind==='full')?reportSection('orders',report):''}${(kind==='finance'||kind==='full')&&report.finance?reportSection('finance',report):''}${(kind==='equipment'||kind==='full')&&report.equipment?reportSection('equipment',report):''}${(kind==='stock'||kind==='full')&&report.stock?reportSection('stock',report):''}${(kind==='orders'||kind==='full')&&report.by_day?.length?`<section class="report-section"><h3>Atendimentos por dia</h3>${table(['Data','Atendimentos','Concluídos'],report.by_day.map(d=>[humanDate(d.date),d.total,d.completed]))}</section>`:''}<footer class="report-footer">Gerado por ${esc(user.name)} em ${new Date().toLocaleString('pt-BR')} · Pioneiro Médico & Odonto</footer></article>`:`<div class="report-empty"><i>${icon('reports')}</i><h3>Seu próximo relatório começa aqui.</h3><p>Use os filtros acima. O documento aparece nesta área, pronto para exportar ou imprimir.</p></div>`}`;
+ const metrics=!report?[]:kind==='monthly_service'?monthlyReportMetrics(report):kind==='equipment'?[['Equipamentos',(report.equipment||[]).length],['Unidades',new Set((report.equipment||[]).map(x=>x.unit)).size],['Salas',new Set((report.equipment||[]).map(x=>x.client_id+':'+x.unit+':'+x.room)).size]]:kind==='stock'?[['Itens cadastrados',(report.stock||[]).length],['Itens para reposição',(report.stock||[]).filter(x=>x.quantity<=x.minimum).length],['Saldo em unidades',(report.stock||[]).reduce((a,x)=>a+x.quantity,0)]]:kind==='finance'?[['Recebido',money(report.received_cents)],['Despesas pagas',money(report.paid_cents)],['Saldo do período',money((report.received_cents||0)-(report.paid_cents||0))],['Lançamentos',(report.finance||[]).length]]:[['Atendimentos',report.total],['OS concluídas',report.completed],...(report.finance?[['Recebido',money(report.received_cents)],['Despesas pagas',money(report.paid_cents)]]:[])];
+ return `<div class="report-intro no-print"><div><span class="eyebrow">Informação para decidir</span><h2>O relatório certo para cada momento.</h2><p>Selecione os dados, escolha o período e gere um documento com a identidade da Pioneiro.</p></div><div class="report-frequency"><span>Diário</span><span>Semanal</span><span>Mensal</span></div></div><section class="card no-print report-builder"><form id="report-form"><div class="form-grid report-filter-grid"><div><label for="kind">Tipo de relatório</label><select id="kind" name="kind">${available.map(k=>`<option value="${k}" ${k===reportDraft.kind?'selected':''}>${reportKinds[k]}</option>`).join('')}</select></div><div><label for="report-client">Cliente</label><select id="report-client" name="client_id"><option value="">Todos os clientes</option>${(data.clients||[]).map(c=>`<option value="${c.id}" ${String(c.id)===String(reportDraft.client_id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div><div><label for="start">Data inicial</label><input id="start" name="start" type="date" required value="${reportDraft.start}"></div><div><label for="end">Data final</label><input id="end" name="end" type="date" required value="${reportDraft.end}"></div><div><label for="report-technician">Técnico (ordens de serviço)</label><select id="report-technician" name="technician"><option value="">Todos os técnicos</option>${technicians.map(t=>`<option ${t===reportDraft.technician?'selected':''}>${esc(t)}</option>`).join('')}</select></div><div><label for="report-status">Situação da OS</label><select id="report-status" name="status"><option value="">Todas as situações</option>${['Aberta','Em andamento','Aguardando peça','Concluída','Cancelada'].map(v=>`<option ${v===reportDraft.status?'selected':''}>${v}</option>`).join('')}</select></div></div><div class="report-builder-bottom"><div class="period-buttons"><span>Período rápido</span><div class="actions"><button type="button" data-period="day">Hoje</button><button type="button" data-period="week">Esta semana</button><button type="button" data-period="month">Este mês</button><button type="button" data-period="previous-month">Mês anterior</button></div></div><button class="primary report-generate" type="submit">${icon('reports')} Gerar relatório</button></div><p class="muted report-disclaimer">Serviços e lançamentos financeiros seguem o período selecionado. Inventário e estoque mostram a posição atual. Valores financeiros respeitam as permissões do seu acesso.</p></form></section>${report?`<article class="card report-document"><div class="print-only report-letterhead"><img src="logo-oficial.jpg" alt="Pioneiro Médico & Odonto"><div><strong>Pioneiro Médico & Odonto</strong><span>Relatório de gestão</span></div></div>${summary}<div class="report-metrics">${metrics.map(([a,b])=>`<div><span>${a}</span><strong>${b??0}</strong></div>`).join('')}</div>${kind==='monthly_service'?monthlyReportHTML(report):''}${(kind==='orders'||kind==='full')?reportSection('orders',report):''}${(kind==='finance'||kind==='full')&&report.finance?reportSection('finance',report):''}${(kind==='equipment'||kind==='full')&&report.equipment?reportSection('equipment',report):''}${(kind==='stock'||kind==='full')&&report.stock?reportSection('stock',report):''}${(kind==='orders'||kind==='full')&&report.by_day?.length?`<section class="report-section"><h3>Atendimentos por dia</h3>${table(['Data','Atendimentos','Concluídos'],report.by_day.map(d=>[humanDate(d.date),d.total,d.completed]))}</section>`:''}<footer class="report-footer">Gerado por ${esc(user.name)} em ${new Date().toLocaleString('pt-BR')} · Pioneiro Médico & Odonto</footer></article>`:`<div class="report-empty"><i>${icon('reports')}</i><h3>Seu próximo relatório começa aqui.</h3><p>Use os filtros acima. O documento aparece nesta área, pronto para exportar ou imprimir.</p></div>`}`;
 }
 async function previewReport(){
  const kind=report.kind||reportDraft.kind;
  const kinds=kind==='full'?['orders','finance','equipment','stock'].filter(key=>report[key]):[kind];
- const blocks=kinds.map(key=>({
+ const monthly=kind==='monthly_service';
+ const blocks=monthly?monthlyReportSections(report).map(section=>({type:'table',compact:true,widths:[20,13,20,28,19],...section})):kinds.map(key=>({
   type:'table',title:reportKinds[key],compact:true,
-  ...(key==='orders'?{widths:[10,10,13,11,9,10,18,19]}:{}),...reportRows(key,report)
+  ...(key==='orders'?{widths:[15,15,15,12,13,17,13]}:{}),...reportRows(key,report)
  }));
+ if(monthly)blocks.unshift({type:'text',title:'Resumo do período',text:monthlyReportMetrics(report).map(([label,value])=>label+': '+value).join('\n')});
  if(kinds.includes('orders'))blocks.unshift({type:'total',label:'Atendimentos · OS concluídas',
   value:report.total+' · '+report.completed});
  if(kinds.includes('finance')&&report.finance_totals)blocks.unshift({type:'table',title:'Resumo financeiro',
@@ -142,13 +170,18 @@ async function previewReport(){
   date:today().split('-').reverse().join('/'),meta:[['Período',humanDate(report.start)+' a '+humanDate(report.end),'wide'],
   ['Responsável',user.name],['Cliente',report.client_id?recordName('clients',report.client_id):'Todos os clientes','full'],
   ...(report.technician?[['Técnico',report.technician]]:[]),...(report.status?[['Situação',report.status]]:[])],
-  blocks,signatures:[],footer:'Relatório de gestão'});
+  blocks,signatures:[],footer:monthly?'Demonstrativo de serviços executados · Anexo à nota de pagamento':'Relatório de gestão'});
 }
 function exportReport(){
  const kind=report.kind||reportDraft.kind,sections=kind==='full'?['orders','finance','equipment','stock'].filter(k=>k==='orders'||report[k]):[kind];
  const csvCell=v=>{let value=String(v??'');if(/^[=+\-@\t\r]/.test(value))value="'"+value;return '"'+value.replace(/"/g,'""')+'"';};
  const lines=[['Pioneiro Médico & Odonto'],[reportKinds[kind]],[humanDate(report.start)+' a '+humanDate(report.end)],[]];
  for(const section of sections){
+  if(section==='monthly_service'){
+   lines.push(['Cliente',recordName('clients',report.client_id)]);
+   for(const part of monthlyReportSections(report))lines.push([part.title],part.columns,...part.rows,[]);
+   continue;
+  }
   const v=reportRows(section,report);
   if(section==='finance'&&report.finance_totals)lines.push(['Resumo financeiro'],['Indicador','Valor'],...financeResultRows(report.finance_totals).map(([label,value])=>[label,money(value)]),[]);
   lines.push([reportKinds[section]],v.columns,...v.rows,[]);
@@ -185,13 +218,13 @@ function render(){
  const navigation=groups.map(([label,items])=>{items=items.filter(k=>nav.includes(k));return items.length?`<div class="nav-group"><span>${label}</span>${items.map(k=>`<button data-nav="${k}" class="${view===k||(view==='client'&&k==='clients')?'active':''}">${icon(k)}<span>${labels[k]}</span></button>`).join('')}</div>`:'';}).join('');
  let content=view==='dashboard'?dashboard():view==='client'?clientPage():view==='finance'?financePage():view==='reports'?reportsPage():view==='users'?usersPage():view==='trash'?trashPage():view==='system'?systemPage():modulePage(view);
  const initials=user.name.split(' ').map(x=>x[0]).slice(0,2).join('');
- $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.7</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
+ $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.8</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
  bind();
 }
 const FIELDS={purchase_orders:[],preventive:[],withdrawals:[],sales_inventory:[],
  clients:[['name','Nome / razão social','text',true],['document','CPF / CNPJ'],['contact','Responsável'],['phone','Telefone'],['email','E-mail','email'],['address','Endereço'],['contract','Contrato / licitação'],['notes','Observações','textarea']],
  equipment:[['client_id','Cliente','clients',true],['unit','Unidade','text',true],['room','Sala / consultório','text',true],['name','Equipamento','text',true],['brand','Marca','text',true],['model','Modelo'],['serial','Número de série','text',true],['asset_tag','Patrimônio'],['status','Situação',['Em uso','Em manutenção','Inativo']],['notes','Observações','textarea']],
- orders:[['client_id','Cliente','clients',true],['equipment_id','Equipamento cadastrado','equipment'],['equipment_name','Equipamento (se não cadastrado)'],['brand','Marca'],['model','Modelo'],['serial','Número de série'],['unit','Unidade'],['room','Consultório / sala'],['technician','Técnico responsável'],['date','Data do atendimento','date',true],['type','Tipo',['Corretiva','Preventiva','Instalação','Visita técnica']],['status','Situação',['Aberta','Em andamento','Aguardando peça','Concluída','Cancelada'],true],['issue','Defeito relatado','textarea',true],['condition','Condição do equipamento','textarea'],['services','Serviços executados','textarea'],['notes','Observações','textarea']],
+ orders:[['client_id','Cliente','clients',true],['equipment_id','Equipamento cadastrado','equipment'],['equipment_name','Equipamento (se não cadastrado)'],['brand','Marca'],['model','Modelo'],['serial','Número de série'],['unit','Unidade ou unidade móvel'],['room','Consultório / sala'],['technician','Técnico responsável'],['date','Data do atendimento','date',true],['type','Tipo',['Corretiva','Preventiva','Instalação','Visita técnica']],['status','Situação',['Aberta','Em andamento','Aguardando peça','Concluída','Cancelada'],true],['issue','Defeito relatado','textarea',true],['condition','Condição do equipamento','textarea'],['services','Serviços executados','textarea'],['parts_replaced','Peças efetivamente trocadas','textarea'],['notes','Observações','textarea']],
  stock:[['name','Peça / material','text',true],['sku','Código único','text',true],['unit','Unidade de medida'],['minimum','Estoque mínimo','number']],
  movements:[['stock_id','Item do estoque','stock',true],['quantity','Quantidade (+ entrada / − saída)','number',true],['reason','Motivo','text',true],['order_id','OS vinculada','orders']],
  employees:[['name','Nome completo','text',true],['job','Cargo'],['email','E-mail','email'],['phone','Telefone'],['active','Situação',['Ativo','Inativo']]]
@@ -424,10 +457,16 @@ function bind(){
  if($('#search'))$('#search').oninput=e=>{const q=e.target.value.toLocaleLowerCase('pt-BR');$('#listing').innerHTML=list(view,listingRows(view).filter(r=>(Object.values(r).join(' ')+(view==='orders'?' '+num(r):'')).toLocaleLowerCase('pt-BR').includes(q)));bindListing();};
  if($('#upload-form')){let uploadKey=crypto.randomUUID();$('#upload-file').onchange=()=>uploadKey=crypto.randomUUID();$('#category').onchange=()=>uploadKey=crypto.randomUUID();$('#upload-form').onsubmit=async e=>{e.preventDefault();e.submitter.disabled=true;try{const file=$('#upload-file').files[0];if(!file||file.size>15*1024*1024)throw Error('Selecione um arquivo de até 15 MB.');await api('documents/upload',{method:'POST',body:file,headers:{'Content-Type':file.type,'X-File-Name':encodeURIComponent(file.name),'X-Client-Id':String(clientId),'X-Category':$('#category').value,'Idempotency-Key':uploadKey}});await loadDocs();render();toast('Documento guardado.');}catch(err){toast(err.message);e.submitter.disabled=false;}};}
 
+ if($('#report-form'))bindReportKind();
  if($('#report-form'))$('#report-form').onsubmit=async e=>{e.preventDefault();reportDraft=Object.fromEntries(new FormData(e.target));if(reportDraft.start>reportDraft.end){toast('A data inicial precisa ser anterior à data final.');return;}const btn=$('#report-form button[type="submit"]');btn.disabled=true;try{const result=await api('reports?'+new URLSearchParams(reportDraft));report={...result,kind:result.kind||reportDraft.kind};render();$('.report-document')?.scrollIntoView({behavior:'smooth',block:'start'});}catch(err){toast(err.message);}finally{btn.disabled=false;}};
  document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{const d=new Date(today()+'T12:00:00');let end=today();if(b.dataset.period==='week')d.setDate(d.getDate()-((d.getDay()+6)%7));if(b.dataset.period==='month')d.setDate(1);if(b.dataset.period==='previous-month'){d.setDate(0);end=d.toLocaleDateString('en-CA');d.setDate(1);}$('#start').value=d.toLocaleDateString('en-CA');$('#end').value=end;$('#report-form').requestSubmit();});
  if($('#export-csv'))$('#export-csv').onclick=exportReport;
  if($('#print'))$('#print').onclick=guard(previewReport);
+ bindContractCharges();
+ if($('#client-monthly-report'))$('#client-monthly-report').onclick=()=>{
+  reportDraft={...financeMonth(true),kind:'monthly_service',client_id:String(clientId),technician:'',status:''};
+  view='reports';report=null;clientId=null;render();
+ };
  bindBusinessActions();
  bindFinancePage();
  if(view==='users'){guard(loadUsers)();if($('#new-user'))$('#new-user').onclick=newUser;if($('#edit-permissions'))$('#edit-permissions').onclick=guard(editPermissions);}

@@ -100,6 +100,13 @@ html[data-theme=dark] body .badge.warning{background:#4d3722;color:#ffdfaa}
 .finance-section{background:white}
 .finance-section h3{margin:0 0 10px}
 .finance-row-detail{display:block;margin-top:3px}
+.contract-list{display:grid;gap:16px;min-width:0}
+.contract-summary{min-width:0;border:1px solid var(--line);border-radius:14px;padding:16px}
+.contract-summary h3{margin:0 0 6px}
+.contract-summary h4{margin:16px 0 8px}
+.contract-value{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:baseline;margin:12px 0;color:var(--muted)}
+.contract-value strong{color:var(--wine);font-size:1.4rem}
+.contract-value span{padding-inline:10px;border-inline-start:1px solid var(--line)}
 .finance-negative{color:var(--wine);font-weight:650}
 .finance-alert{color:var(--navy);border-inline-start:3px solid var(--wine);padding:10px 13px;background:var(--wine-soft);margin:0}
 @media screen {

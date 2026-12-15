@@ -12,7 +12,7 @@ A pagina inicial do Pages carrega diretamente o novo HUB, com seus arquivos na r
 
 O código atual fica em `hub/` e `server/`. Veja [IMPLEMENTACAO.md](IMPLEMENTACAO.md) para os detalhes técnicos. Não coloque senhas, chaves ou os arquivos de acesso inicial neste repositório.
 
-A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.7.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.
+A versão 3 acrescenta documentos personalizados em A4 (OS, inventários, compras, preventiva e retirada), itens com fotos, cadastro de cliente durante o preenchimento e exclusão com lixeira e restauração administrativa. Para aplicar a API no Debian, extraia `Pioneiro-Atualizar-HUB-v3.8.zip` e execute `Atualizar-Pioneiro.bat` no Windows. Cadastros e acessos existentes são preservados.
 
 A versão 3.1 gera o PDF A4 no navegador e oferece opções para baixar, abrir e compartilhar. A OS e os outros cinco documentos operacionais aceitam assinatura manuscrita em cada campo de assinatura, com nome e data registrados no Debian. Alterações no conteúdo exigem novas assinaturas.
 
@@ -37,3 +37,9 @@ A versão 3.6 organiza cada empresa em abas por situação de OS e permite alter
 Use **Financeiro** para consultar o consolidado, as operações sem cliente vinculado ou uma empresa. A aba **Financeiro** no cadastro já abre a empresa selecionada. O caixa usa a data de recebimento ou pagamento, e o resultado gerencial usa a data da operação. Lançamentos pendentes entram em contas a receber e a pagar pelo vencimento.
 
 Registre compras de equipamentos e vendas em lançamentos distintos. Em uma venda, informe o custo total dos itens vendidos para apurar a margem. Compras de equipamentos aparecem em separado e saem do caixa quando pagas. Pedidos de compras e inventários continuam disponíveis como documentos e não geram lançamentos automaticamente.
+
+## Contratos e relatório mensal de serviços
+
+Em **Clientes → Contratos**, cadastre o valor total da vigência, a parcela prevista (opcional) e o que está incluído ou é cobrado à parte. O resumo tem acesso restrito ao Financeiro. **Lançar cobrança** abre o Financeiro com a referência do contrato preenchida para conferência e gravação manual.
+
+Em **Relatórios → Relatório mensal de serviços**, escolha a empresa e o período. O documento para envio com a nota agrupa as OS e as preventivas concluídas por unidade, unidade móvel ou consultório. Informe na OS e na preventiva os serviços executados e as peças efetivamente trocadas. Use “Nenhuma” quando não houve troca e registre a troca efetiva no campo próprio, separado de solicitações e recomendações.
