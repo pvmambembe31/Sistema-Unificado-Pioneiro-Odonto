@@ -376,6 +376,8 @@ WantedBy=multi-user.target
  print('[6/7] Conferindo banco, login, anexos e backup.',flush=True)
  with app.db() as c:check=c.execute('PRAGMA integrity_check').fetchone()[0]
  if check!='ok':raise RuntimeError('A verificacao de integridade do banco falhou.')
+ catalog=json.loads(response(f'http://127.0.0.1:{PORT}/api/vitrine'))
+ if not isinstance(catalog.get('products'),list):raise RuntimeError('A vitrine publica retornou uma resposta invalida.')
  # Conta de verificacao temporaria: valida gravacao autenticada e e removida ao terminar.
  check_user='_install_'+secrets.token_hex(8);check_password=secrets.token_urlsafe(24);uid=None;client_id=None;document_id=None
  try:

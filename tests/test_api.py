@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'server'))
 import app
 
@@ -23,7 +24,10 @@ class HubTest(unittest.TestCase):
   route,_,query=path.partition('?')
   env={'PATH_INFO':'/api/'+route,'QUERY_STRING':query,'REQUEST_METHOD':method,'CONTENT_LENGTH':str(len(raw)),'wsgi.input':io.BytesIO(raw),'REMOTE_ADDR':'127.0.0.1','HTTP_AUTHORIZATION':'Bearer '+(token or ''),'HTTP_IDEMPOTENCY_KEY':'request-'+str(getattr(self,'counter',0))}
   self.counter=getattr(self,'counter',0)+1;env.update(headers or {})
-  status=[];response=app.app(env,lambda s,h:status.append(s))
+  status=[];self.response_headers={}
+  def start_response(value,headers):
+   status.append(value);self.response_headers=dict(headers)
+  response=app.app(env,start_response)
   try:result=b''.join(response)
   finally:
    if hasattr(response,'close'):response.close()
@@ -33,6 +37,68 @@ class HubTest(unittest.TestCase):
  def create(self,kind,body):
   status,result=self.request('POST',kind,body,self.admin);self.assertEqual(status,201,result);return result
  def client(self): return self.create('clients',{'name':'SECONCI','document':'123'})
+ def test_catalog_public_snapshot_permissions_and_metrics(self):
+  site='https://pvmambembe31.github.io'
+  status,legacy=self.request('GET','vitrine')
+  self.assertEqual(status,200)
+  self.assertEqual(len(legacy['products']),29)
+  self.assertEqual(self.request('GET','catalog/products',token=self.tech)[0],403)
+  self.assertEqual(self.request('GET','catalog/metrics?start=2020-01-01&end=2099-12-31',token=self.tech)[0],403)
+  with app.db() as connection:
+   connection.execute("UPDATE users SET permissions=? WHERE username='tech'",(json.dumps({'catalog':['read']}),))
+  self.assertEqual(self.request('GET','catalog/products',token=self.tech)[0],200)
+  self.assertEqual(self.request('POST','catalog/categories',{'name':'Registros'},self.tech)[0],403)
+  status,category=self.request('POST','catalog/categories',{'name':'Registros'},self.admin)
+  self.assertEqual(status,201)
+  sample={'name':'Registro de teste','code':'REG-01','inventory_code':'INTERNO-77','category_id':category['id'],
+          'description':'Registro de exemplo','condition':'Usado','condition_detail':'Testado e limpo','availability':'Disponível',
+          'price_cents':8500,'specs':[['Medida','1/4 pol.']],'action':'draft'}
+  status,product=self.request('POST','catalog/products',sample,self.admin)
+  self.assertEqual(status,201)
+  self.assertNotIn('REG-01',[r['code'] for r in self.request('GET','vitrine')[1]['products']])
+  url='catalog/products/REG-01'
+  status,product=self.request('PUT',url,{**sample,'action':'publish'},self.admin,{'HTTP_IF_MATCH':str(product['version'])})
+  self.assertEqual(status,200)
+  exposed=next(r for r in self.request('GET','vitrine')[1]['products'] if r['code']=='REG-01')
+  self.assertEqual(exposed['price_cents'],8500)
+  self.assertEqual(exposed['category'],'Registros')
+  self.assertNotIn('inventory_code',exposed)
+  status,product=self.request('PUT',url,{**sample,'price_cents':9900},self.admin,{'HTTP_IF_MATCH':str(product['version'])})
+  self.assertTrue(product['pending'])
+  exposed=next(r for r in self.request('GET','vitrine')[1]['products'] if r['code']=='REG-01')
+  self.assertEqual(exposed['price_cents'],8500)
+  self.assertEqual(self.request('POST','vitrine/eventos',{'code':'REG-01','kind':'whatsapp'},headers={'HTTP_ORIGIN':'https://fora.example'})[0],403)
+  with mock.patch.object(app,'ORIGINS',{site}):
+   self.assertEqual(self.request('OPTIONS','vitrine/eventos',headers={'HTTP_ORIGIN':site})[0],204)
+   self.assertEqual(self.response_headers.get('Access-Control-Allow-Origin'),site)
+   self.assertEqual(self.request('OPTIONS','catalog/products',headers={'HTTP_ORIGIN':site})[0],204)
+   self.assertNotIn('Access-Control-Allow-Origin',self.response_headers)
+   for kind in ('view','whatsapp'):
+    self.assertEqual(self.request('POST','vitrine/eventos',{'code':'REG-01','kind':kind},headers={'HTTP_ORIGIN':site})[0],204)
+  status,_=self.request('DELETE',f"catalog/categories/{category['id']}",{},self.admin,{'HTTP_IF_MATCH':str(category['version'])})
+  self.assertEqual(status,409)
+  status,_=self.request('DELETE',url,{},self.admin,{'HTTP_IF_MATCH':str(product['version'])})
+  self.assertEqual(status,200)
+  self.assertNotIn('REG-01',[r['code'] for r in self.request('GET','vitrine')[1]['products']])
+  rows=self.request('GET','catalog/metrics?start=2020-01-01&end=2099-12-31',token=self.admin)[1]['rows']
+  result=next(row for row in rows if row['code']=='REG-01')
+  self.assertTrue(result['archived'])
+  self.assertEqual((result['views'],result['whatsapp']),(1,1))
+
+ def test_browser_session_is_httponly_and_write_requires_intent(self):
+  body={'username':'admin','password':'senha-teste-12345','remember':True}
+  status,reply=self.request('POST','login',body,headers={'HTTP_X_HUB_REQUEST':'1','HTTP_SEC_FETCH_SITE':'same-origin'})
+  self.assertEqual(status,200)
+  self.assertNotIn('token',reply)
+  cookie=self.response_headers['Set-Cookie']
+  self.assertIn('; Secure; HttpOnly; SameSite=Strict',cookie)
+  auth={'HTTP_COOKIE':cookie.split(';',1)[0]}
+  self.assertEqual(self.request('GET','me',headers=auth)[0],200)
+  self.assertEqual(self.request('POST','catalog/categories',{'name':'Negado'},headers=auth)[0],403)
+  self.assertEqual(self.request('POST','catalog/categories',{'name':'Negado'},headers={**auth,'HTTP_X_HUB_REQUEST':'1','HTTP_SEC_FETCH_SITE':'cross-site'})[0],403)
+  self.assertEqual(self.request('POST','logout',headers={**auth,'HTTP_X_HUB_REQUEST':'1'})[0],200)
+  self.assertEqual(self.request('GET','me',headers=auth)[0],401)
+
  def test_independent_company_sequences_and_quick_status(self):
   import base64
   first_client=self.client()

@@ -1,9 +1,8 @@
 'use strict';
 const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const API=(window.HUB_API||'').replace(/\/$/,'');
-let token=localStorage.getItem('pioneiro_token')||sessionStorage.getItem('pioneiro_token')||'',user=null,view='dashboard',clientId=null,clientTab='summary',data={},lastSync='',report=null,installPrompt=null;
+let user=null,view='dashboard',clientId=null,clientTab='summary',data={},lastSync='',report=null,installPrompt=null;
 const companyFilters={orders:'',equipment:''};
-const labels={system:'Painel ADM/TI',dashboard:'Visão geral',clients:'Clientes',equipment:'Inventário dos clientes',orders:'Ordens de serviço',stock:'Estoque',finance:'Financeiro',employees:'Funcionários',reports:'Gerador de relatórios',purchase_orders:'Pedidos de compras',preventive:'Manutenção preventiva',withdrawals:'Retirada de peças',sales_inventory:'Inventário de vendas',users:'Acessos',trash:'Lixeira'};
+const labels={system:'Painel ADM/TI',dashboard:'Visão geral',clients:'Clientes',equipment:'Inventário dos clientes',orders:'Ordens de serviço',stock:'Estoque',finance:'Financeiro',catalog:'Vitrine',catalog_metrics:'Métricas da vitrine',employees:'Funcionários',reports:'Gerador de relatórios',purchase_orders:'Pedidos de compras',preventive:'Manutenção preventiva',withdrawals:'Retirada de peças',sales_inventory:'Inventário de vendas',users:'Acessos',trash:'Lixeira'};
 const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
 const money=v=>(Number(v||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const isTI=()=>user?.role==='ti';
@@ -19,11 +18,10 @@ function can(m,w=false){
 }
 const toast=s=>{$('#toast').textContent=s;$('#toast').style.display='block';setTimeout(()=>$('#toast').style.display='none',6000);};
 async function api(path,options={}){
- if(!API&&location.hostname.endsWith('github.io'))throw Error('O endereço do servidor Debian ainda precisa ser configurado.');
- const headers={...(token?{Authorization:'Bearer '+token}:{}),...options.headers};
+ const headers={'X-Hub-Request':'1',...options.headers};
  if(options.body&&!(options.body instanceof Blob)){headers['Content-Type']='application/json';options.body=JSON.stringify(options.body);}
- const r=await fetch(API+'/api/'+path,{...options,headers,cache:'no-store'});
- if(!r.ok){let message='Não foi possível concluir a operação.';try{message=(await r.json()).error;}catch{}if(r.status===401&&path!=='login'){token='';sessionStorage.removeItem('pioneiro_token');localStorage.removeItem('pioneiro_token');user=null;login();}const error=Error(message);error.status=r.status;throw error;}
+ const r=await fetch('/api/'+path,{...options,headers,credentials:'same-origin',cache:'no-store'});
+ if(!r.ok){let message='Não foi possível concluir a operação.';try{message=(await r.json()).error;}catch{}if(r.status===401&&path!=='login'){user=null;data={};login();}const error=Error(message);error.status=r.status;throw error;}
  return options.binary?r.blob():r.json();
 }
 function guard(fn){return async(...args)=>{try{await fn(...args);}catch(e){toast(e.message||'Falha de conexão.');}};}
@@ -34,12 +32,12 @@ const humanDate=v=>v?new Date(v+'T12:00:00').toLocaleDateString('pt-BR'):'—';
 function login(){
  const saved=localStorage.getItem('pioneiro_username')||'';
  const username=saved==='rachel'?'paulovictor':saved==='diretor'?'flavio':saved;
- $('#app').innerHTML=`<div class="login"><section class="login-intro">${brand()}<div class="login-message"><span class="eyebrow">Gestão que acompanha sua operação</span><h1>Mais controle.<br>Mais tempo para<br><em>cuidar do cliente.</em></h1><p>Atendimentos, equipamentos e resultados conectados em uma única central.</p><div class="login-pills"><span>${icon('orders')} Ordens de serviço</span><span>${icon('reports')} Relatórios</span><span>${icon('equipment')} Inventários</span></div></div><div class="login-foot">Pioneiro Médico & Odonto<span>Gestão · Assistência · Confiança</span></div></section><section class="login-panel"><form class="login-form" id="login-form" autocomplete="on"><span class="eyebrow">Área da equipe</span><h2>Bem-vindo à Pioneiro.</h2><p class="muted">Entre para acompanhar sua operação.</p><label for="username">Usuário</label><input id="username" name="username" autocomplete="username" value="${esc(username)}" autocapitalize="none" spellcheck="false" required><label for="password">Senha</label><div class="password-field"><input id="password" name="password" type="password" autocomplete="current-password" required><button type="button" id="show-password" aria-label="Mostrar senha">Mostrar</button></div><label class="check remember"><input id="remember" name="remember" type="checkbox" checked><span>Continuar conectado neste dispositivo<small>Sem prazo de expiração. Encerre em “Sair” quando quiser.</small></span></label><p class="error" id="login-error"></p><button class="primary login-submit" type="submit">Entrar no HUB ${icon('arrow')}</button><p class="login-help">Acesso individual para a equipe Pioneiro.<br>Seus registros ficam guardados no servidor da empresa.</p></form></section></div>`;
+ $('#app').innerHTML=`<div class="login"><section class="login-intro">${brand()}<div class="login-message"><span class="eyebrow">Gestão que acompanha sua operação</span><h1>Mais controle.<br>Mais tempo para<br><em>cuidar do cliente.</em></h1><p>Atendimentos, equipamentos e resultados conectados em uma única central.</p><div class="login-pills"><span>${icon('orders')} Ordens de serviço</span><span>${icon('reports')} Relatórios</span><span>${icon('equipment')} Inventários</span></div></div><div class="login-foot">Pioneiro Médico & Odonto<span>Gestão · Assistência · Confiança</span></div></section><section class="login-panel"><form class="login-form" id="login-form" autocomplete="on"><span class="eyebrow">Área da equipe</span><h2>Bem-vindo à Pioneiro.</h2><p class="muted">Entre para acompanhar sua operação.</p><label for="username">Usuário</label><input id="username" name="username" autocomplete="username" value="${esc(username)}" autocapitalize="none" spellcheck="false" required><label for="password">Senha</label><div class="password-field"><input id="password" name="password" type="password" autocomplete="current-password" required><button type="button" id="show-password" aria-label="Mostrar senha">Mostrar</button></div><label class="check remember"><input id="remember" name="remember" type="checkbox" checked><span>Continuar conectado neste dispositivo<small>Encerre em “Sair” sempre que usar um dispositivo compartilhado.</small></span></label><p class="error" id="login-error"></p><button class="primary login-submit" type="submit">Entrar no HUB ${icon('arrow')}</button><p class="login-help">Acesso individual para a equipe Pioneiro.<br>Seus registros ficam guardados no servidor da empresa.</p></form></section></div>`;
  $('#show-password').onclick=()=>{const input=$('#password');input.type=input.type==='password'?'text':'password';$('#show-password').textContent=input.type==='password'?'Mostrar':'Ocultar';};
- $('#login-form').onsubmit=async e=>{e.preventDefault();const form=e.target,btn=e.submitter;btn.disabled=true;try{const remember=$('#remember').checked,r=await api('login',{method:'POST',body:{username:$('#username').value,password:$('#password').value,remember}});token=r.token;localStorage.setItem('pioneiro_username',$('#username').value);localStorage.removeItem('pioneiro_token');sessionStorage.removeItem('pioneiro_token');(remember?localStorage:sessionStorage).setItem('pioneiro_token',token);try{if(window.PasswordCredential&&navigator.credentials)navigator.credentials.store(new PasswordCredential(form)).catch(()=>{});}catch{}user=r.user;await refresh();}catch(err){$('#login-error').textContent=err.message;}finally{btn.disabled=false;}};
+ $('#login-form').onsubmit=async e=>{e.preventDefault();const form=e.target,btn=e.submitter;btn.disabled=true;try{const remember=$('#remember').checked,r=await api('login',{method:'POST',body:{username:$('#username').value,password:$('#password').value,remember}});localStorage.setItem('pioneiro_username',$('#username').value);try{if(window.PasswordCredential&&navigator.credentials)navigator.credentials.store(new PasswordCredential(form)).catch(()=>{});}catch{}user=r.user;await refresh();}catch(err){$('#login-error').textContent=err.message;}finally{btn.disabled=false;}};
 }
 async function refresh(){
- const modules=Object.keys(labels).filter(m=>!['dashboard','reports','users','trash','system'].includes(m)&&can(m));
+ const modules=Object.keys(labels).filter(m=>!['dashboard','reports','users','trash','system','catalog','catalog_metrics'].includes(m)&&can(m));
  if(can('contracts'))modules.push('contracts');
  const results=await Promise.all(modules.map(async m=>[m,await api(m).catch(e=>{if(BUSINESS[m]&&e.status===404)return [];throw e;})]));data=Object.fromEntries(results);if(view==='client'&&clientId&&can('documents'))data.documents=await api('documents?client_id='+clientId);lastSync=new Date().toLocaleTimeString('pt-BR');render();
 }
@@ -214,11 +212,11 @@ function modulePage(kind){
 }
 function render(){
  const nav=Object.keys(labels).filter(k=>k==='dashboard'||can(k));
- const groups=[['OPERAÇÃO',['dashboard','orders','clients','equipment','stock']],['DOCUMENTOS',['purchase_orders','preventive','withdrawals','sales_inventory']],['GESTÃO',['reports','finance','employees']],['ADMINISTRAÇÃO',['users','trash','system']]];
+ const groups=[['OPERAÇÃO',['dashboard','orders','clients','equipment','stock']],['DOCUMENTOS',['purchase_orders','preventive','withdrawals','sales_inventory']],['VITRINE',['catalog','catalog_metrics']],['GESTÃO',['reports','finance','employees']],['ADMINISTRAÇÃO',['users','trash','system']]];
  const navigation=groups.map(([label,items])=>{items=items.filter(k=>nav.includes(k));return items.length?`<div class="nav-group"><span>${label}</span>${items.map(k=>`<button data-nav="${k}" class="${view===k||(view==='client'&&k==='clients')?'active':''}">${icon(k)}<span>${labels[k]}</span></button>`).join('')}</div>`:'';}).join('');
- let content=view==='dashboard'?dashboard():view==='client'?clientPage():view==='finance'?financePage():view==='reports'?reportsPage():view==='users'?usersPage():view==='trash'?trashPage():view==='system'?systemPage():modulePage(view);
+ let content=view==='dashboard'?dashboard():view==='client'?clientPage():view==='finance'?financePage():['catalog','catalog_metrics'].includes(view)?catalogPage():view==='reports'?reportsPage():view==='users'?usersPage():view==='trash'?trashPage():view==='system'?systemPage():modulePage(view);
  const initials=user.name.split(' ').map(x=>x[0]).slice(0,2).join('');
- $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.8</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
+ $('#app').innerHTML=`<div class="shell"><aside>${brand()}<nav>${navigation}</nav><footer><span class="footer-brand">Pioneiro Médico & Odonto</span><span>Seu atendimento. Nossa organização.</span><small>HUB · VERSÃO 3.9</small></footer></aside><div class="workspace"><header><div class="breadcrumb">Gestão Pioneiro <span>/</span> <strong>${view==='client'?'Central do cliente':labels[view]}</strong></div><div class="header-tools"><button id="theme-toggle" type="button">Modo escuro</button><button class="refresh-button" id="refresh">${icon('refresh')}<span>Atualizar dados</span></button><button id="install" ${installPrompt?'':'hidden'}>Instalar app</button><div class="user-menu"><button id="my-account"><span class="user-avatar">${esc(initials)}</span><span><strong>${esc(user.name)}</strong><small>${isTI()?'ADM/TI':user.role==='admin'?(user.name.includes('Flávio')?'Diretor':'Administrador'):'Equipe Pioneiro'}</small></span></button><button class="text-button" id="logout">Sair</button></div></div></header><main><div class="page-head"><div><span class="eyebrow">Pioneiro Médico & Odonto</span><h1>${view==='client'?'Central do cliente':labels[view]}</h1></div>${FIELDS[view]&&can(view,true)?`<button class="primary" data-new="${view}">${icon('plus')} ${view==='orders'?'Nova ordem de serviço':'Novo cadastro'}</button>`:''}</div>${content}</main><div class="workspace-footer">Pioneiro Médico & Odonto<span>Última atualização: ${lastSync}</span></div></div></div>`;
  bind();
 }
 const FIELDS={purchase_orders:[],preventive:[],withdrawals:[],sales_inventory:[],
@@ -447,7 +445,7 @@ function bind(){
  document.querySelectorAll('[data-download]').forEach(b=>b.onclick=guard(async()=>{const doc=data.documents.find(d=>d.id===Number(b.dataset.download));const blob=await api('documents/'+doc.id,{binary:true});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=doc.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));
  $('#refresh').onclick=guard(async()=>{const b=$('#refresh');b.disabled=true;try{if(view==='client')await loadDocs();if(view==='reports'&&report)report=await api('reports?'+new URLSearchParams(reportDraft));await refresh();toast('Dados atualizados.');}finally{b.disabled=false;}});
  $('#my-account').onclick=myAccount;
- $('#logout').onclick=guard(async()=>{await api('logout',{method:'POST'});token='';user=null;data={};report=null;view='dashboard';sessionStorage.removeItem('pioneiro_token');localStorage.removeItem('pioneiro_token');login();});
+ $('#logout').onclick=guard(async()=>{await api('logout',{method:'POST'});user=null;data={};report=null;view='dashboard';login();});
  $('#install').onclick=guard(async()=>{await installPrompt.prompt();installPrompt=null;$('#install').hidden=true;});
  const selector=$('#company-filter');
  if(selector)selector.onchange=()=>{companyFilters[view]=selector.value;render();};
@@ -469,6 +467,7 @@ function bind(){
  };
  bindBusinessActions();
  bindFinancePage();
+ bindCatalogPage();
  if(view==='users'){guard(loadUsers)();if($('#new-user'))$('#new-user').onclick=newUser;if($('#edit-permissions'))$('#edit-permissions').onclick=guard(editPermissions);}
 }
 function bindListing(){bindBusinessActions();bindOrderStatus($('#listing'));bindOrderPhotoButtons($('#listing'));document.querySelectorAll('#listing [data-client]').forEach(b=>b.onclick=guard(()=>openClient(b.dataset.client)));document.querySelectorAll('#listing [data-edit]').forEach(b=>b.onclick=()=>form(b.dataset.edit,data[b.dataset.edit].find(r=>r.id===Number(b.dataset.id))));document.querySelectorAll('#listing [data-os]').forEach(b=>b.onclick=guard(()=>showOS(Number(b.dataset.os))));document.querySelectorAll('#listing [data-move]').forEach(b=>b.onclick=()=>form('movements',{stock_id:b.dataset.move}));}
@@ -482,4 +481,9 @@ document.addEventListener('invalid',event=>{
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if($('#install'))$('#install').hidden=false;});
 window.addEventListener('offline',()=>toast('Sem conexão. Reconecte para consultar e salvar dados atualizados.'));
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-(async()=>{if(token){try{user=await api('me');if(localStorage.getItem('pioneiro_token'))api('session/persist',{method:'POST'}).catch(()=>{});await refresh();}catch(err){login();toast(err.message);}}else login();})();
+localStorage.removeItem('pioneiro_token');
+sessionStorage.removeItem('pioneiro_token');
+(async()=>{
+ try{user=await api('me');await refresh();}
+ catch(error){if(error.status!==401){login();toast(error.message);}}
+})();

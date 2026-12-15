@@ -18,6 +18,7 @@ import shutil
 import tarfile
 import tempfile
 import time
+from http.cookies import SimpleCookie, CookieError
 from threading import BoundedSemaphore
 from contextlib import closing, contextmanager
 from urllib.parse import parse_qs, unquote, urlencode
@@ -27,13 +28,18 @@ from socketserver import ThreadingMixIn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from finance import ledger_summary, validate_entry
+import catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get('HUB_DATA', ROOT / 'data')).resolve()
 ORIGINS = {x.strip() for x in os.environ.get('HUB_ORIGINS', '').split(',') if x.strip()}
 MODULES = {'clients', 'equipment', 'orders', 'stock', 'movements', 'finance', 'employees', 'reports', 'documents'}
 FORM_KINDS={'purchase_orders','preventive','withdrawals','sales_inventory'}
-MODULES.update(FORM_KINDS | {'access_control'})
+MODULES.update(FORM_KINDS | {'access_control','catalog','catalog_metrics'})
+SESSION_COOKIE='__Host-pioneiro-session'
+SESSION_AGE=365*86400
+CATALOG_PUBLIC='/api/vitrine'
+CATALOG_PHOTO=re.compile(r'/api/vitrine/fotos/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})')
 ORDER_STATUSES = ('Aberta','Em andamento','Aguardando peça','Concluída','Cancelada')
 FIELDS = {
  'clients': {'name','document','contact','phone','email','address','contract','notes'},
@@ -92,6 +98,23 @@ def init():
   ''')
   for table in ('records','documents'):
    if 'deleted_at' not in {r['name'] for r in c.execute('PRAGMA table_info('+table+')')}:c.execute('ALTER TABLE '+table+' ADD COLUMN deleted_at TEXT')
+  init_session_upgrade(c)
+  catalog.init_catalog(c)
+
+def init_session_upgrade(c):
+ if 'browser' not in {r['name'] for r in c.execute('PRAGMA table_info(sessions)')}:
+  c.execute('ALTER TABLE sessions ADD COLUMN browser INTEGER NOT NULL DEFAULT 0')
+  c.execute('DELETE FROM sessions')
+
+def session_cookie(token,max_age=None):
+ cookie=f'{SESSION_COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Strict'
+ return ('Set-Cookie',cookie+(f'; Max-Age={max_age}' if max_age is not None else ''))
+
+def browser_token(environ):
+ try:
+  cookie=SimpleCookie(environ.get('HTTP_COOKIE','')).get(SESSION_COOKIE)
+  return cookie.value if cookie else ''
+ except CookieError:return ''
 
 def password_hash(password):
  salt=secrets.token_hex(16)
@@ -606,14 +629,16 @@ def make_backup():
 
 def app(environ,start_response):
  origin=environ.get('HTTP_ORIGIN','')
+ path=unquote(environ.get('PATH_INFO','/')); method=environ['REQUEST_METHOD']
+ public_catalog=path in (CATALOG_PUBLIC,CATALOG_PUBLIC+'/eventos') or CATALOG_PHOTO.fullmatch(path)
  headers=[('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer')]
- if origin in ORIGINS: headers += [('Access-Control-Allow-Origin',origin),('Vary','Origin'),('Access-Control-Allow-Headers','Authorization, Content-Type, Idempotency-Key, If-Match, X-File-Name, X-Client-Id, X-Category'),('Access-Control-Allow-Methods','GET, POST, PUT, DELETE, OPTIONS')]
+ if public_catalog and origin in ORIGINS:
+  headers += [('Access-Control-Allow-Origin',origin),('Vary','Origin'),('Access-Control-Allow-Headers','Content-Type'),('Access-Control-Allow-Methods','GET, POST, OPTIONS')]
  def send(status,payload,mime='application/json; charset=utf-8',extra=None):
   raw=json.dumps(payload,ensure_ascii=False).encode() if mime.startswith('application/json') else payload
   labels={200:'OK',201:'Created',204:'No Content',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',413:'Payload Too Large',422:'Unprocessable Entity',429:'Too Many Requests',500:'Internal Server Error',503:'Service Unavailable'}
   start_response(f'{status} {labels.get(status,"Error")}',headers+[('Content-Type',mime),('Content-Length',str(len(raw)))]+(extra or [])); return [raw]
  try:
-  path=unquote(environ.get('PATH_INFO','/')); method=environ['REQUEST_METHOD']
   if method=='OPTIONS': return send(204,b'','text/plain')
   if not path.startswith('/api/'):
    if method!='GET': raise APIError(404,'Página não encontrada.')
@@ -624,16 +649,35 @@ def app(environ,start_response):
   new_order=path=='/api/orders' and method=='POST'
   try: size=int(environ.get('CONTENT_LENGTH') or 0)
   except ValueError: raise APIError(400,'Tamanho inválido.')
-  if size>15*1024*1024: raise APIError(413,'Arquivo excede 15 MB.')
+  if size<0:raise APIError(400,'Tamanho inválido.')
+  if path=='/api/documents/upload': limit=15*1024*1024
+  elif public_catalog:limit=512
+  elif path.startswith('/api/catalog/products'):limit=700000
+  elif photo_route or new_order:limit=1720000
+  elif any('/'+kind in path for kind in FORM_KINDS):limit=512000
+  else:limit=65536
+  if size>limit:raise APIError(413,'Formulário muito grande.')
   raw=environ['wsgi.input'].read(size) if method in ('POST','PUT','DELETE') else b''
-  if path!='/api/documents/upload' and size>(1720000 if (photo_route or new_order) else 512000 if any('/'+kind in path for kind in FORM_KINDS) else 65536): raise APIError(413,'Formulário muito grande.')
   body={}
   if raw and path!='/api/documents/upload':
    try: body=json.loads(raw)
    except (ValueError,UnicodeError): raise APIError(400,'JSON inválido.')
    if not isinstance(body,dict): raise APIError(400,'Formulário inválido.')
   with db() as c:
+   if public_catalog:
+    if path==CATALOG_PUBLIC and method=='GET':return send(200,catalog.published(c))
+    if CATALOG_PHOTO.fullmatch(path) and method=='GET':
+     return send(200,catalog.photo_for(c,path.rsplit('/',1)[1]),'image/jpeg')
+    if path==CATALOG_PUBLIC+'/eventos' and method=='POST':
+     if origin not in ORIGINS:raise APIError(403,'Origem do evento não autorizada.')
+     catalog.event(c,body)
+     return send(204,b'','text/plain')
+    raise APIError(404,'Rota da vitrine não encontrada.')
+   browser=environ.get('HTTP_X_HUB_REQUEST')=='1'
+   if browser and environ.get('HTTP_SEC_FETCH_SITE','') not in ('','same-origin','none'):
+    raise APIError(403,'Abra o HUB no seu endereço administrativo.')
    if path=='/api/login' and method=='POST':
+    if origin and not browser:raise APIError(403,'Abra o HUB no seu endereço administrativo.')
     username=str(body.get('username','')).strip().lower(); attempt_key=hashlib.sha256((environ.get('REMOTE_ADDR','')+':'+username).encode()).hexdigest()
     attempt=c.execute('SELECT * FROM attempts WHERE key=?',(attempt_key,)).fetchone()
     if attempt and attempt['until']>time.time() and attempt['count']>=10: raise APIError(429,'Aguarde 15 minutos antes de tentar novamente.')
@@ -646,17 +690,27 @@ def app(environ,start_response):
     token=secrets.token_urlsafe(48)
     c.execute('DELETE FROM attempts WHERE key=?',(attempt_key,));c.execute('DELETE FROM sessions WHERE expires>0 AND expires<?',(time.time(),))
     persistent=body.get('remember',True) is not False
-    c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],0 if persistent else time.time()+28800))
+    c.execute('INSERT INTO sessions(token,user_id,expires,browser) VALUES(?,?,?,?)',
+              (hashlib.sha256(token.encode()).hexdigest(),u['id'],0 if persistent else time.time()+28800,int(browser)))
+    if browser:return send(200,{'user':user_public(u),'persistent':persistent},
+                           extra=[session_cookie(token,SESSION_AGE if persistent else None)])
     return send(200,{'token':token,'user':user_public(u),'persistent':persistent})
-   token=environ.get('HTTP_AUTHORIZATION','').removeprefix('Bearer ')
+   cookie_token=browser_token(environ)
+   authorization=environ.get('HTTP_AUTHORIZATION','')
+   token=authorization.removeprefix('Bearer ') if authorization.startswith('Bearer ') else cookie_token
+   cookie_auth=bool(token and token==cookie_token)
+   if cookie_auth and method in ('POST','DELETE','PUT') and not browser:
+    raise APIError(403,'Abra o HUB no seu endereço administrativo.')
    hashed=hashlib.sha256(token.encode()).hexdigest()
-   u=c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND (s.expires=0 OR s.expires>?) AND u.active=1',(hashed,time.time())).fetchone()
+   u=c.execute('SELECT u.*,s.expires AS session_expiry FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND (s.expires=0 OR s.expires>?) AND u.active=1 AND s.browser=?',
+               (hashed,time.time(),int(cookie_auth))).fetchone()
    if not u: raise APIError(401,'Entre com seu usuário e senha.')
    if path=='/api/proofread' and method=='POST':
     if not any(permitted(u,module,True) for module in FIELDS):
      raise APIError(403,'Seu acesso não permite editar estes textos.')
     return send(200,proofread(body))
-   if path=='/api/me' and method=='GET': return send(200,user_public(u))
+   if path=='/api/me' and method=='GET':
+    return send(200,user_public(u),extra=[session_cookie(token,SESSION_AGE)] if cookie_auth and u['session_expiry']==0 else [])
    if path=='/api/account' and method=='POST':
     password=str(body.get('new_password',''))
     if not 8<=len(password)<=128:raise APIError(422,'Use uma senha entre 8 e 128 caracteres.')
@@ -664,9 +718,36 @@ def app(environ,start_response):
     c.execute('DELETE FROM sessions WHERE user_id=? AND token<>?',(u['id'],hashed))
     audit(c,u,'password','users',u['id']);return send(200,{'ok':True})
    if path=='/api/session/persist' and method=='POST':
+    if cookie_auth:raise APIError(403,'Escolha a duração da sessão ao entrar.')
     c.execute('UPDATE sessions SET expires=0 WHERE token=?',(hashed,));return send(200,{'ok':True,'persistent':True})
    if path=='/api/logout' and method=='POST':
-    c.execute('DELETE FROM sessions WHERE token=?',(hashed,)); return send(200,{'ok':True})
+    c.execute('DELETE FROM sessions WHERE token=?',(hashed,)); return send(200,{'ok':True},extra=[session_cookie('',0)] if cookie_auth else [])
+   if path=='/api/catalog/metrics' and method=='GET':
+    require(u,'catalog_metrics')
+    query=parse_qs(environ.get('QUERY_STRING',''))
+    return send(200,catalog.metrics(c,query.get('start',[''])[0],query.get('end',[''])[0]))
+   catalog_route=re.fullmatch(r'/api/catalog/(categories|products)(?:/([A-Za-z0-9_.-]+))?(/photo)?',path)
+   if catalog_route:
+    kind,rid,photo=catalog_route.groups()
+    require(u,'catalog',method!='GET')
+    if kind=='categories' and rid:rid=int(rid)
+    if method=='GET':
+     if photo and kind=='products':return send(200,catalog.photo_for(c,rid,public=False),'image/jpeg')
+     if not rid:return send(200,{'rows':catalog.categories(c) if kind=='categories' else catalog.products(c)})
+     raise APIError(404,'Rota da vitrine não encontrada.')
+    if photo or (method=='POST')==bool(rid) or method not in ('POST','PUT','DELETE'):
+     raise APIError(404,'Rota da vitrine não encontrada.')
+    version=environ.get('HTTP_IF_MATCH','')
+    fingerprint=hashlib.sha256((method+path+version).encode()+raw).hexdigest()
+    def save_catalog():
+     save=catalog.save_category if kind=='categories' else catalog.save_product
+     result=save(c,rid,method,body,version)
+     action={'POST':'create','PUT':'update','DELETE':'archive'}[method]
+     if kind=='products' and method!='DELETE' and body.get('action') in ('publish','unpublish'):action=body['action']
+     audit(c,u,action,'catalog_product:'+result['code'] if kind=='products' else 'catalog_category',result.get('id'))
+     return result
+    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),fingerprint,save_catalog)
+    return send(201 if method=='POST' else 200,result)
    counter_route=re.fullmatch(r'/api/clients/([0-9]+)/order-counter',path)
    if counter_route and method in ('GET','POST'):
     require_ti(u)
@@ -926,7 +1007,7 @@ def app(environ,start_response):
      c.execute('INSERT INTO order_photos (order_id,photos) VALUES (?,?)',(new_id,json.dumps(photos,ensure_ascii=False)))
     audit(c,u,'update' if rid else 'create',kind,new_id);return get_record(c,new_id,kind)
    result=mutate(c,u,environ.get('HTTP_IDEMPOTENCY_KEY'),fingerprint,save);return send(200 if rid else 201,result)
- except APIError as e: return send(e.status,{'error':e.message})
+ except (APIError,catalog.CatalogError) as e: return send(e.status,{'error':e.message})
  except sqlite3.IntegrityError: return send(409,{'error':'Já existe um registro com este documento, série, código ou usuário.'})
  except (ValueError,TypeError,KeyError): return send(422,{'error':'Dados inválidos. Revise o formulário.'})
  except Exception:

@@ -41,7 +41,9 @@ O HTTPS usa Tailscale Funnel em porta livre 8443 ou 10000. Nao altera a rota 443
 Pode haver uma autorizacao adicional do Tailscale se o Funnel nao estiver habilitado para o servidor.
 Esta atualizacao corrige as contas iniciais rachel/diretor para paulovictor/flavio, mantendo os mesmos IDs e dados. As novas senhas iniciais tem 8 caracteres. Depois dessa migracao, reexecutar preserva as senhas existentes.
 
-Novidade 3.8: cadastro de contratos, cobertura e itens extras, e relatorio mensal dos servicos executados por local.
+Novidade 3.9: vitrine publica ligada ao HUB, permissoes por perfil, metricas e login em endereco separado do site.
+Depois de atualizar, entre novamente com seu usuario e senha no endereco do Debian.
+Recurso 3.8: cadastro de contratos, cobertura e itens extras, e relatorio mensal dos servicos executados por local.
 Recurso 3.7: financeiro por empresa, caixa consolidado e resultado gerencial com compras e vendas de equipamentos.
 Recurso 3.6: mudanca de situacao direto na lista, abas por situacao e numeracao independente de OS por empresa.
 Recurso 3.5.1: o Debian mantem os 3 backups gerais mais recentes e o painel ADM/TI permite apagar backups definitivamente.
@@ -65,7 +67,7 @@ Este pacote foi validado localmente; a instalacao so e confirmada apos sua execu
    if name.endswith('.bat'):content=content.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')
    z.writestr(name,content)
   z.write(pyz,arcname=pyz.name);z.writestr('Pioneiro-Debian.sha256',sha);z.writestr('LEIA-ME.txt',instructions)
- update=OUT/'Pioneiro-Atualizar-HUB-v3.8.zip'
+ update=OUT/'Pioneiro-Atualizar-HUB-v3.9.zip'
  with zipfile.ZipFile(package) as source,zipfile.ZipFile(update,'w',zipfile.ZIP_DEFLATED) as z:
   for entry in source.infolist():z.writestr(entry,source.read(entry.filename))
   z.writestr('Atualizar-Pioneiro.bat',(ROOT/'deploy/Instalar-Pioneiro.bat').read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))

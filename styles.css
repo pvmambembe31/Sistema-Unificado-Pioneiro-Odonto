@@ -107,6 +107,10 @@ html[data-theme=dark] body .badge.warning{background:#4d3722;color:#ffdfaa}
 .contract-value{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:baseline;margin:12px 0;color:var(--muted)}
 .contract-value strong{color:var(--wine);font-size:1.4rem}
 .contract-value span{padding-inline:10px;border-inline-start:1px solid var(--line)}
+.catalog-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px 12px;align-items:center;margin:12px 0}
+.catalog-thumb{display:block;width:auto;max-width:115px;max-height:90px;margin:8px 0;object-fit:contain}
+#catalog-record fieldset{min-width:0;border:0;padding:0;margin:0}
+#catalog-content h3{margin-top:22px}
 .finance-negative{color:var(--wine);font-weight:650}
 .finance-alert{color:var(--navy);border-inline-start:3px solid var(--wine);padding:10px 13px;background:var(--wine-soft);margin:0}
 @media screen {

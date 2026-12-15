@@ -1,0 +1,456 @@
+[
+  {
+    "id": "evo1",
+    "marca": "EVOXX",
+    "linha": "Bombas de vácuo",
+    "modelo": "EVO1",
+    "imagem": "https://images.tcdn.com.br/img/img_prod/1211713/bomba_de_vacuo_evo1_evoxx_637_1_bc084979f31b098c4b746e33ebd4e673.jpg",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2017/10/Manual-Bombas-de-v%C3%A1cuo-EVOXX-Rev.01.pdf#page=5",
+    "limite": 1,
+    "indicacao": "Até 1 consultório.",
+    "ficha": {
+      "Vazão máxima": "150 L/min",
+      "Motor": "1/3 HP",
+      "Consumo de água": "0,3 L/min",
+      "Instalação": "Ao lado da caixa de comando"
+    }
+  },
+  {
+    "id": "evo2",
+    "marca": "EVOXX",
+    "linha": "Bombas de vácuo",
+    "modelo": "EVO2",
+    "imagem": "https://cdn.awsli.com.br/800x800/765/765161/produto/398676265/evo-2-oxbmmh3zqq.png",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2017/10/Manual-Bombas-de-v%C3%A1cuo-EVOXX-Rev.01.pdf#page=5",
+    "limite": 2,
+    "indicacao": "Até 2 consultórios simultâneos.",
+    "ficha": {
+      "Vazão máxima": "200 L/min",
+      "Motor": "1/2 HP",
+      "Consumo de água": "0,3 L/min",
+      "Instalação": "Até 6 m até o consultório mais distante"
+    }
+  },
+  {
+    "id": "evodry",
+    "marca": "EVOXX",
+    "linha": "Bombas de vácuo",
+    "modelo": "EvoDry",
+    "imagem": "https://saudequickshop.cdn.magazord.com.br/img/2025/04/produto/11169/evodry.jpg",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2020/02/Manual-Bomba-de-v%C3%A1cuo-EvoDry-EVOXX-Rev.00.pdf",
+    "limite": 2,
+    "indicacao": "Até 2 consultórios simultâneos.",
+    "ficha": {
+      "Vazão máxima": "900 L/min",
+      "Motor": "1,0 HP",
+      "Consumo de água": "ZERO",
+      "Instalação": "Até 6 m até o consultório mais distante"
+    }
+  },
+  {
+    "id": "evo5",
+    "marca": "EVOXX",
+    "linha": "Bombas de vácuo",
+    "modelo": "EVO5",
+    "imagem": "https://images.tcdn.com.br/img/img_prod/1211713/bomba_de_vacuo_evo5_evoxx_641_1_a9e47df8674193685659bce85a6b1a78.jpg",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2017/10/Manual-Bombas-de-v%C3%A1cuo-EVOXX-Rev.01.pdf#page=5",
+    "limite": 5,
+    "indicacao": "Até 5 consultórios simultâneos.",
+    "ficha": {
+      "Vazão máxima": "460 L/min",
+      "Motor": "1,0 HP",
+      "Consumo de água": "0,4 L/min",
+      "Instalação": "Até 15 m até o consultório mais distante"
+    }
+  },
+  {
+    "id": "evo7",
+    "marca": "EVOXX",
+    "linha": "Bombas de vácuo",
+    "modelo": "EVO7",
+    "imagem": "assets/img/evo7.jpg",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2017/10/Manual-Bombas-de-v%C3%A1cuo-EVOXX-Rev.01.pdf#page=5",
+    "limite": 7,
+    "indicacao": "Até 7 consultórios simultâneos.",
+    "ficha": {
+      "Vazão máxima": "520 L/min",
+      "Motor": "1,5 HP",
+      "Consumo de água": "0,5 L/min",
+      "Instalação": "Até 21 m até o consultório mais distante"
+    }
+  },
+  {
+    "id": "evoxx-30l",
+    "marca": "EVOXX",
+    "linha": "Compressores",
+    "modelo": "30 L · 1,14 HP",
+    "imagem": "https://images.tcdn.com.br/img/img_prod/1211713/compressor_de_ar_30l_1_14hp_evoxx_647_1_d362924d233c249e8698c900cf04bf27.jpg",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2019/02/Manual-Compressores-EVOXX-Rev.04-032025.pdf#page=5",
+    "limite": 1,
+    "indicacao": "1 consultório com um sugador a ar, considerando consumo de até 80 L/min.",
+    "ficha": {
+      "Reservatório": "30 L",
+      "Potência": "1,14 HP",
+      "Deslocamento": "170 L/min",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "evoxx-40l-1-14hp",
+    "marca": "EVOXX",
+    "linha": "Compressores",
+    "modelo": "40L 1,14HP",
+    "imagem": "https://evoxx.com.br/wp-content/uploads/2019/02/Evoxx7502-copiar-1-150x150.png",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2019/02/Manual-Compressores-EVOXX-Rev.04-032025.pdf#page=5",
+    "limite": 1,
+    "indicacao": "Com um sugador a ar por sala: 1. Com todos os sugadores ligados à bomba de vácuo: 1. Referência de consumo por consultório: 80 e 40 L/min, respectivamente.",
+    "ficha": {
+      "Deslocamento": "6 PCM / 170 L/min",
+      "Ruído a 1 m": "65 dB(A)",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "evoxx-40l-2-0hp",
+    "marca": "EVOXX",
+    "linha": "Compressores",
+    "modelo": "40L 2,0HP",
+    "imagem": "https://evoxx.com.br/wp-content/uploads/2019/02/Evoxx7492-copiar-150x150.png",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2019/02/Manual-Compressores-EVOXX-Rev.04-032025.pdf#page=5",
+    "limite": 2,
+    "indicacao": "Com um sugador a ar por sala: 1. Com todos os sugadores ligados à bomba de vácuo: 2. Referência de consumo por consultório: 80 e 40 L/min, respectivamente.",
+    "ficha": {
+      "Deslocamento": "10 PCM / 283 L/min",
+      "Ruído a 1 m": "70 dB(A)",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "evoxx-65l-2-0hp",
+    "marca": "EVOXX",
+    "linha": "Compressores",
+    "modelo": "65L 2,0HP",
+    "imagem": "https://evoxx.com.br/wp-content/uploads/2019/02/Evoxx7449-copiar-1-150x150.png",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2019/02/Manual-Compressores-EVOXX-Rev.04-032025.pdf#page=5",
+    "limite": 3,
+    "indicacao": "Com um sugador a ar por sala: 2. Com todos os sugadores ligados à bomba de vácuo: 3. Referência de consumo por consultório: 80 e 40 L/min, respectivamente.",
+    "ficha": {
+      "Deslocamento": "10 PCM / 283 L/min",
+      "Ruído a 1 m": "70 dB(A)",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "evoxx-65l-2-28hp",
+    "marca": "EVOXX",
+    "linha": "Compressores",
+    "modelo": "65L 2,28HP",
+    "imagem": "https://evoxx.com.br/wp-content/uploads/2019/02/Evoxx7461-copiar-150x150.png",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2019/02/Manual-Compressores-EVOXX-Rev.04-032025.pdf#page=5",
+    "limite": 3,
+    "indicacao": "Com um sugador a ar por sala: 2. Com todos os sugadores ligados à bomba de vácuo: 3. Referência de consumo por consultório: 80 e 40 L/min, respectivamente.",
+    "ficha": {
+      "Deslocamento": "12 PCM / 340 L/min",
+      "Ruído a 1 m": "68 dB(A)",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "evoxx-80l-4-0hp",
+    "marca": "EVOXX",
+    "linha": "Compressores",
+    "modelo": "80L 4,0HP",
+    "imagem": "https://evoxx.com.br/wp-content/uploads/2019/02/Evoxx7479-copiar-150x150.png",
+    "fonte": "https://evoxx.com.br/wp-content/uploads/2019/02/Manual-Compressores-EVOXX-Rev.04-032025.pdf#page=5",
+    "limite": 4,
+    "indicacao": "Com um sugador a ar por sala: 3. Com todos os sugadores ligados à bomba de vácuo: 4. Referência de consumo por consultório: 80 e 40 L/min, respectivamente.",
+    "ficha": {
+      "Deslocamento": "20 PCM / 566 L/min",
+      "Ruído a 1 m": "74 dB(A)",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "evoxx-150l-6-0hp",
+    "marca": "EVOXX",
+    "linha": "Compressores",
+    "modelo": "150L 6,0HP",
+    "imagem": "https://evoxx.com.br/wp-content/uploads/2026/07/150L6HP-2-copiar-150x150.png",
+    "fonte": "referencia-evoxx-150l-6-0hp.html",
+    "limite": 6,
+    "indicacao": "Com um sugador a ar por sala: 4. Com todos os sugadores ligados à bomba de vácuo: 6. Referência de consumo por consultório: 80 e 40 L/min, respectivamente.",
+    "ficha": {
+      "Deslocamento": "30 PCM / 849 L/min",
+      "Ruído a 1 m": "74 dB(A)",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "evoxx-150l-8-0hp",
+    "marca": "EVOXX",
+    "linha": "Compressores",
+    "modelo": "150L 8,0HP",
+    "imagem": "https://evoxx.com.br/wp-content/uploads/2026/07/150L8HP-1-copiar-150x150.png",
+    "fonte": "referencia-evoxx-150l-8-0hp.html",
+    "limite": 8,
+    "indicacao": "Com um sugador a ar por sala: 6. Com todos os sugadores ligados à bomba de vácuo: 8. Referência de consumo por consultório: 80 e 40 L/min, respectivamente.",
+    "ficha": {
+      "Deslocamento": "40 PCM / 1132 L/min",
+      "Ruído a 1 m": "74 dB(A)",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "airzap-30vf-50",
+    "marca": "AirZap",
+    "linha": "Top Silence",
+    "modelo": "30VF-50",
+    "imagem": "https://cdn.awsli.com.br/400x400/411/411040/produto/31279958/top-silence-30vf-50---frente-o9l2wi6aa7.png",
+    "fonte": "https://www.airzap.com.br/public/upload/arquivos/d8a8653bdf3732158933227aac4dffa0.pdf",
+    "limite": 1,
+    "indicacao": "1 consultório com sucção por bomba de vácuo. Indicação de revenda, sujeita à confirmação técnica.",
+    "ficha": {
+      "Ruído": "45 dB",
+      "Vazão efetiva": "43 L/min",
+      "Reservatório": "30 L",
+      "Lubrificação": "Lubrificado a óleo"
+    }
+  },
+  {
+    "id": "airzap-30vf-100",
+    "marca": "AirZap",
+    "linha": "Top Silence",
+    "modelo": "30VF-100",
+    "imagem": "https://cdn.awsli.com.br/400x400/411/411040/produto/31280171/top-silence-30vf-100---frente-178zjtldkh.png",
+    "fonte": "https://www.airzap.com.br/public/upload/arquivos/d8a8653bdf3732158933227aac4dffa0.pdf",
+    "limite": 2,
+    "indicacao": "1 consultório com sugador Venturi ou 2 com os sugadores independentes do compressor. Indicação de revenda, sujeita à confirmação técnica.",
+    "ficha": {
+      "Ruído": "48 dB",
+      "Vazão efetiva": "84 L/min",
+      "Reservatório": "30 L",
+      "Lubrificação": "Lubrificado a óleo"
+    }
+  },
+  {
+    "id": "airzap-50vf-100",
+    "marca": "AirZap",
+    "linha": "Top Silence",
+    "modelo": "50VF-100",
+    "imagem": "https://cdn.awsli.com.br/400x400/411/411040/produto/31280365/top-silence-50vf-100---lado---mtd-5ou6ozif9q.png",
+    "fonte": "https://www.airzap.com.br/public/upload/arquivos/d8a8653bdf3732158933227aac4dffa0.pdf",
+    "limite": 2,
+    "indicacao": "2 consultórios com uma bomba de vácuo e um sugador por sala. Indicação de revenda, sujeita à confirmação técnica.",
+    "ficha": {
+      "Ruído": "48 dB",
+      "Vazão efetiva": "84 L/min",
+      "Reservatório": "50 L",
+      "Lubrificação": "Lubrificado a óleo"
+    }
+  },
+  {
+    "id": "airzap-50vf-150",
+    "marca": "AirZap",
+    "linha": "Top Silence",
+    "modelo": "50VF-150",
+    "imagem": "https://cdn.awsli.com.br/400x400/411/411040/produto/31280559/top-silence-50vf-150---frente-hhwp3u43ov.png",
+    "fonte": "https://www.airzap.com.br/public/upload/arquivos/d8a8653bdf3732158933227aac4dffa0.pdf",
+    "limite": 3,
+    "indicacao": "Com uma bomba de vácuo: até 3 consultórios. A revenda também descreve 2 salas com um sugador por sala ou 1 sala com dois. Indicação de revenda, sujeita à confirmação técnica.",
+    "ficha": {
+      "Ruído": "50 dB",
+      "Vazão efetiva": "126 L/min",
+      "Reservatório": "50 L",
+      "Lubrificação": "Lubrificado a óleo"
+    }
+  },
+  {
+    "id": "airzap-50vf-200",
+    "marca": "AirZap",
+    "linha": "Top Silence",
+    "modelo": "50VF-200",
+    "imagem": "https://cdn.awsli.com.br/400x400/411/411040/produto/31280733/top-silence-50vf-200---frente-rgxfh8owao.png",
+    "fonte": "https://www.airzap.com.br/public/upload/arquivos/d8a8653bdf3732158933227aac4dffa0.pdf",
+    "limite": 3,
+    "indicacao": "3 consultórios com uma bomba de vácuo. Indicação de revenda, sujeita à confirmação técnica.",
+    "ficha": {
+      "Ruído": "56 dB",
+      "Vazão efetiva": "168 L/min",
+      "Reservatório": "50 L",
+      "Lubrificação": "Lubrificado a óleo"
+    }
+  },
+  {
+    "id": "airzap-da1000-30vf",
+    "marca": "AirZap",
+    "linha": "Dental Air",
+    "modelo": "DA1000 30VF",
+    "imagem": "https://images.tcdn.com.br/img/img_prod/1152603/compressor_de_ar_isento_de_oleo_odontologico_4_75_pes_30_litros_da1000_30vf_airzap_6137_1_f64cc2bc5bd2330bec31ea45c43f4f5c.jpg",
+    "fonte": "https://airzap.com.br/public/upload/arquivos/d462babefb210f1250ab28f099d2776c.pdf",
+    "limite": 1,
+    "indicacao": "1 consultório com um sugador.",
+    "ficha": {
+      "Reservatório": "30 L",
+      "Potência": "1 HP",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "airzap-da1500-50vf",
+    "marca": "AirZap",
+    "linha": "Dental Air",
+    "modelo": "DA1500 50VF",
+    "imagem": "https://images.tcdn.com.br/img/img_prod/889997/compressor_de_ar_da1500_50_vf_airzap_70069037_1_ddeb66db2120bdc15d99db4d2887d449.jpg",
+    "fonte": "https://airzap.com.br/public/upload/arquivos/d462babefb210f1250ab28f099d2776c.pdf",
+    "limite": 2,
+    "indicacao": "2 consultórios com um sugador por sala ou 1 com dois sugadores.",
+    "ficha": {
+      "Reservatório": "50 L",
+      "Potência": "1,5 HP",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "airzap-da2000-50vfp",
+    "marca": "AirZap",
+    "linha": "Dental Air",
+    "modelo": "DA2000 50VFP",
+    "imagem": "https://cdn.dentalcremer.com.br/produtos/550/compressor-de-ar-da2000-50vfp-220v-airzap-139734-lado.jpg",
+    "fonte": "https://airzap.com.br/public/upload/arquivos/d462babefb210f1250ab28f099d2776c.pdf",
+    "limite": 3,
+    "indicacao": "3 consultórios com um sugador por sala ou 2 com dois sugadores por sala.",
+    "ficha": {
+      "Reservatório": "50 L",
+      "Potência": "2 HP",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "chiaperini-mc-5-bpo-rv-40-l",
+    "marca": "Chiaperini",
+    "linha": "BPO",
+    "modelo": "MC 5 BPO RV 40 L",
+    "imagem": "https://mixacompressores.com.br/wp-content/uploads/2024/01/Motocompressor-odontologico-5.2-pcm-40-litros-sem-oleo-%E2%80%93-Chiaperini-MC-5-BPO-RV-40-L.png",
+    "fonte": "https://chiaperini.s3.amazonaws.com/produtos/manuais/compressores/manual_odonto_bpo_rev10.pdf",
+    "limite": null,
+    "indicacao": "A ficha consultada não quantifica salas. Informe quantos equipos trabalham juntos e qual é o tipo de sugador para dimensionar o compressor.",
+    "ficha": {
+      "Reservatório": "40 L",
+      "Deslocamento teórico": "5,2 PCM",
+      "Pressão máxima": "8,3 bar",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "chiaperini-mc-10-bpo-rv-30-l",
+    "marca": "Chiaperini",
+    "linha": "BPO",
+    "modelo": "MC 10 BPO RV 30 L",
+    "imagem": "https://mixacompressores.com.br/wp-content/uploads/2024/01/Motocompressor-odontologico-10-pcm-30-litros-sem-oleo-%E2%80%93-Chiaperini-MC-10-BPO-RV-30-L.png",
+    "fonte": "https://chiaperini.s3.amazonaws.com/produtos/fichas-tecnicas/compressores/odonto/ficha_tecnica_mc_10_bpo_rv_30l-chiaperini.pdf",
+    "limite": null,
+    "indicacao": "A ficha consultada não quantifica salas. Informe quantos equipos trabalham juntos e qual é o tipo de sugador para dimensionar o compressor.",
+    "ficha": {
+      "Reservatório": "30 L",
+      "Deslocamento teórico": "10 PCM",
+      "Pressão máxima": "8,3 bar",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "chiaperini-mc-10-bpo-rv-40-l",
+    "marca": "Chiaperini",
+    "linha": "BPO",
+    "modelo": "MC 10 BPO RV 40 L",
+    "imagem": "https://mixacompressores.com.br/wp-content/uploads/2024/01/Motocompressor-odontologico-10-pcm-40-litros-sem-oleo-%E2%80%93-Chiaperini-MC-10-BPO-RV-40-L.png",
+    "fonte": "https://chiaperini.s3.amazonaws.com/produtos/fichas-tecnicas/compressores/odonto/ficha_tecnica_mc_10_bpo_rv_40l-chiaperini.pdf",
+    "limite": null,
+    "indicacao": "A ficha consultada não quantifica salas. Informe quantos equipos trabalham juntos e qual é o tipo de sugador para dimensionar o compressor.",
+    "ficha": {
+      "Reservatório": "40 L",
+      "Deslocamento teórico": "10 PCM",
+      "Pressão máxima": "8,3 bar",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "chiaperini-mc-10-bpo-rv-50-l",
+    "marca": "Chiaperini",
+    "linha": "BPO",
+    "modelo": "MC 10 BPO RV 50 L",
+    "imagem": "https://mixacompressores.com.br/wp-content/uploads/2024/01/Motocompressor-odontologico-10-pcm-50-litros-sem-oleo-%E2%80%93-Chiaperini-MC-10-BPO-RV-50-L.png",
+    "fonte": "https://chiaperini.s3.amazonaws.com/produtos/fichas-tecnicas/compressores/odonto/ficha_tecnica_mc_10_bpo_rv_50l-chiaperini.pdf",
+    "limite": null,
+    "indicacao": "A ficha consultada não quantifica salas. Informe quantos equipos trabalham juntos e qual é o tipo de sugador para dimensionar o compressor.",
+    "ficha": {
+      "Reservatório": "50 L",
+      "Deslocamento teórico": "10 PCM",
+      "Pressão máxima": "8,3 bar",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "chiaperini-mc-10-bpo-rv-60-l",
+    "marca": "Chiaperini",
+    "linha": "BPO",
+    "modelo": "MC 10 BPO RV 60 L",
+    "imagem": "https://mixacompressores.com.br/wp-content/uploads/2024/01/Motocompressor-odontologico-10-pcm-60-litros-sem-oleo-%E2%80%93-Chiaperini-MC-10-BPO-RV-60-L.png",
+    "fonte": "https://chiaperini.s3.amazonaws.com/produtos/manuais/compressores/manual_odonto_bpo_rev10.pdf",
+    "limite": null,
+    "indicacao": "A ficha consultada não quantifica salas. Informe quantos equipos trabalham juntos e qual é o tipo de sugador para dimensionar o compressor.",
+    "ficha": {
+      "Reservatório": "60 L",
+      "Deslocamento teórico": "10 PCM",
+      "Pressão máxima": "8,3 bar",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "chiaperini-mc-20-bpo-rv-150-l",
+    "marca": "Chiaperini",
+    "linha": "BPO",
+    "modelo": "MC 20 BPO RV 150 L",
+    "imagem": "https://mixacompressores.com.br/wp-content/uploads/2024/01/Motocompressor-odontologico-20-pcm-150-litros-sem-oleo-%E2%80%93-Chiaperini-MC-20-BPO-RV-150-L.png",
+    "fonte": "https://chiaperini.s3.amazonaws.com/produtos/fichas-tecnicas/compressores/odonto/ficha_tecnica_mc_20_bpo_rv_150l-chiaperini.pdf",
+    "limite": null,
+    "indicacao": "A ficha consultada não quantifica salas. Informe quantos equipos trabalham juntos e qual é o tipo de sugador para dimensionar o compressor.",
+    "ficha": {
+      "Reservatório": "150 L",
+      "Deslocamento teórico": "20 PCM",
+      "Pressão máxima": "8,3 bar",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "chiaperini-mc-20-bpo-rv-250-l",
+    "marca": "Chiaperini",
+    "linha": "BPO",
+    "modelo": "MC 20 BPO RV 250 L",
+    "imagem": "https://mixacompressores.com.br/wp-content/uploads/2024/01/Motocompressor-odontologico-20-pcm-250-litros-sem-oleo-%E2%80%93-Chiaperini-MC-20-BPO-RV-250-L.png",
+    "fonte": "https://chiaperini.s3.amazonaws.com/produtos/fichas-tecnicas/compressores/odonto/ficha_tecnica_mc_20_bpo_rv_250l-chiaperini.pdf",
+    "limite": null,
+    "indicacao": "A ficha consultada não quantifica salas. Informe quantos equipos trabalham juntos e qual é o tipo de sugador para dimensionar o compressor.",
+    "ficha": {
+      "Reservatório": "250 L",
+      "Deslocamento teórico": "20 PCM",
+      "Pressão máxima": "8,3 bar",
+      "Lubrificação": "Isento de óleo"
+    }
+  },
+  {
+    "id": "chiaperini-mc-30-bpo-rv-250-l",
+    "marca": "Chiaperini",
+    "linha": "BPO",
+    "modelo": "MC 30 BPO RV 250 L",
+    "imagem": "https://mixacompressores.com.br/wp-content/uploads/2024/01/Motocompressor-odontologico-30-pcm-250-litros-sem-oleo-%E2%80%93-Chiaperini-MC-30-BPO-RV-250-L.png",
+    "fonte": "https://chiaperini.s3.amazonaws.com/produtos/fichas-tecnicas/compressores/odonto/ficha_tecnica_mc_30_bpo_rv_250l-chiaperini.pdf",
+    "limite": null,
+    "indicacao": "A ficha consultada não quantifica salas. Informe quantos equipos trabalham juntos e qual é o tipo de sugador para dimensionar o compressor.",
+    "ficha": {
+      "Reservatório": "250 L",
+      "Deslocamento teórico": "30 PCM",
+      "Pressão máxima": "8,3 bar",
+      "Lubrificação": "Isento de óleo"
+    }
+  }
+]
