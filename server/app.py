@@ -697,7 +697,8 @@ def app(environ,start_response):
     return send(200,{'token':token,'user':user_public(u),'persistent':persistent})
    cookie_token=browser_token(environ)
    authorization=environ.get('HTTP_AUTHORIZATION','')
-   token=authorization.removeprefix('Bearer ') if authorization.startswith('Bearer ') else cookie_token
+   bearer=authorization.removeprefix('Bearer ') if authorization.startswith('Bearer ') else ''
+   token=bearer or cookie_token
    cookie_auth=bool(token and token==cookie_token)
    if cookie_auth and method in ('POST','DELETE','PUT') and not browser:
     raise APIError(403,'Abra o HUB no seu endereço administrativo.')
